@@ -117,6 +117,12 @@ or `env_actions` in the plan, not reasons to stop planning.
    `NNN_name.down.sql`, both in the same task's paths, whatever the repo's older migrations
    look like: the migration gate runs it up, down and up again (ADR 039). Give risky tasks a rollback, list
    shared actions in `env_actions` (never a deploy), and cover every acceptance criterion.
+   A task's code must run in the service as deployed, not only in its tests. When a task makes
+   code depend on something it does not set up itself (a store, a client, a driver, a config
+   value, an environment variable, a route), check where the service wires it today (its
+   `main`, startup code, config and deploy files). If that wiring changes, it belongs to the
+   same task, or to a task ordered before it, with those files in its paths. A test that injects
+   the dependency does not prove it is wired (ADR 041).
    Save it with `athel plan set CHG-NNN -`.
    Across repos, a consumer's task depends on the provider's `expand` task, and every
    consumer the blast radius puts in the change set gets a task. When a breaking change can

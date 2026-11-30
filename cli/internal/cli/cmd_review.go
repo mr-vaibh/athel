@@ -310,10 +310,14 @@ func roundLimitCard(task string, last *review.Round) decisions.Draft {
 // roundLimitAdvice recommends more rounds while the loop makes progress: every finding that
 // still blocks was first raised in the last round, so each earlier one was fixed and verified.
 // A finding open since an earlier round means the loop is stuck, and a human should look
-// (ADR 040). The default stays "stop", the safe choice.
+// (ADR 040). With nothing blocking, the review is done and is not what holds the task (ADR 041).
+// The default stays "stop", the safe choice.
 func roundLimitAdvice(last *review.Round) decisions.Recommendation {
 	blocking := last.Blocking()
-	progress := len(blocking) > 0
+	if len(blocking) == 0 {
+		return decisions.Recommendation{Option: "b", Reason: "nothing in the review blocks the task; what holds it (red gates, a missing report) has its own limit, the identical-failure card"}
+	}
+	progress := true
 	for _, f := range last.Findings {
 		if slices.Contains(blocking, f.ID) && (len(f.History) == 0 || f.History[0].Round < last.Round) {
 			progress = false

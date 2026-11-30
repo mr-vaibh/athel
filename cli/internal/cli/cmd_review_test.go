@@ -243,7 +243,8 @@ func TestBuildBlocksOnlyOnACard(t *testing.T) {
 
 // TestRoundLimitRecommendation (M5 full eval 4, users-v2-profile run 1): at the round limit, a
 // loop whose blocking findings are all new this round is still making progress, so the card
-// recommends more rounds; a finding carried over from an earlier round means it is stuck.
+// recommends more rounds; a finding carried over from an earlier round means it is stuck. With
+// nothing blocking (full eval 5, users-v2-profile run 2), the review is not what holds the task.
 func TestRoundLimitRecommendation(t *testing.T) {
 	finding := func(id string, first int, status string) review.Finding {
 		return review.Finding{ID: id, Severity: review.Major, Status: status, History: []review.Step{{Round: first, Status: review.Open}}}
@@ -256,7 +257,7 @@ func TestRoundLimitRecommendation(t *testing.T) {
 		{"new this round, fix waiting", []review.Finding{finding("R5-01", 5, review.Fixed)}, "b"},
 		{"carried over", []review.Finding{finding("R5-01", 5, review.Open), finding("R1-04", 1, review.Open)}, "a"},
 		{"carried over, verified", []review.Finding{finding("R5-01", 5, review.Open), finding("R1-04", 1, review.Verified)}, "b"},
-		{"nothing blocks", nil, "a"},
+		{"nothing blocks (ADR 041)", []review.Finding{{ID: "R5-02", Severity: review.Minor, Status: review.Open, History: []review.Step{{Round: 5, Status: review.Open}}}}, "b"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

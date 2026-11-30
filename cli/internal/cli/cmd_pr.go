@@ -176,8 +176,9 @@ func cmdPRUpdate(r *runCtx, args []string) (any, error) {
 	return prOpened{prDraft: d, URL: *w.PR}, nil
 }
 
-// sizedDraft is the PR draft, refused when its title breaks git.yaml or its diff is over the
-// per-PR limit; then the error carries a split of the plan's tasks into PRs under the limit.
+// sizedDraft is the PR draft, refused when its title breaks git.yaml or, once the repo's tasks
+// are all done, its diff is over the per-PR limit; then the error carries a split of the plan's
+// tasks into PRs under the limit.
 func (r *runCtx) sizedDraft(s *state.Store, c *state.Change, w state.RepoWork) (prDraft, error) {
 	d, err := r.prDraft(s, c, w)
 	if err != nil {
@@ -188,7 +189,7 @@ func (r *runCtx) sizedDraft(s *state.Store, c *state.Change, w state.RepoWork) (
 		return d, lintFailure("PR title refused", p)
 	}
 	f, err := r.readDecisions(c.ID)
-	if err != nil || d.Lines <= max(d.Max, sizeAllowed(f)) {
+	if err != nil || d.Lines <= max(d.Max, sizeAllowed(f)) || !r.repoBuilt(s, c, w.Name) {
 		return d, err
 	}
 	if d.Split, err = r.taskLines(s, c, w, pol.Git.PR.ExcludeFromSize, d.Max); err != nil {
@@ -205,6 +206,14 @@ func (r *runCtx) sizedDraft(s *state.Store, c *state.Change, w state.RepoWork) (
 	return d, aerr.New(aerr.GatePRSize, fmt.Sprintf("the diff is %d changed lines; git.yaml allows %d per PR. Proposed split: %s",
 		d.Lines, d.Max, strings.Join(groups, "; "))).
 		WithNextAction("the developer answers card " + card + " with /athel:decide: raise this PR's limit, or change the plan into these PRs")
+}
+
+// repoBuilt: the size question waits until every task of the repo is done. A draft PR is not
+// reviewed yet, and a size asked about earlier grows with the tasks still to come, so the
+// developer would be asked again (ADR 041; M5 full eval 5).
+func (r *runCtx) repoBuilt(s *state.Store, c *state.Change, repo string) bool {
+	p, ok := s.ApprovedPlan(c)
+	return !ok || build.RepoDone(p, c.Build, repo)
 }
 
 // sizeOption is the label of the size card's "raise" option; sizeAllowed reads the number back.

@@ -74,6 +74,12 @@ func AllDone(p *plan.Plan, recs []Task) bool {
 	return !slices.ContainsFunc(p.Tasks, func(t plan.Task) bool { return !t.Deferred && !done(recs, t.ID) })
 }
 
+// RepoDone reports whether every task built in this change for repo is done: its branch then
+// holds all the change's work there, so the PR's size is final but for fix rounds (ADR 041).
+func RepoDone(p *plan.Plan, recs []Task, repo string) bool {
+	return !slices.ContainsFunc(p.Tasks, func(t plan.Task) bool { return t.Repo == repo && !t.Deferred && !done(recs, t.ID) })
+}
+
 // Start records a task as in progress. A task already in progress stays as it is; a done task
 // or one whose dependencies are not done is refused.
 func Start(p *plan.Plan, recs []Task, id, at string) ([]Task, error) {
