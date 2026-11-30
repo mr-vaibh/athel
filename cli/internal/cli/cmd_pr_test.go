@@ -103,7 +103,7 @@ func TestPRBody(t *testing.T) {
 // TestPROversizedProposesSplit (FR-GIT-009): a diff over the per-PR limit is refused before
 // anything reaches GitHub, with the plan's tasks grouped into PRs under the limit.
 func TestPROversizedProposesSplit(t *testing.T) {
-	h, tree, _, _ := building(t)
+	h, tree := repoBuilt(t)
 	log := recordingGH(t, h)
 	if out, err := commit(t, h, tree, "src/more.go", "package src\n\nconst (\n\ta = 1\n\tb = 2\n)\n", goodMsg); err != nil {
 		t.Fatalf("%v %s", err, out)
@@ -115,7 +115,7 @@ func TestPROversizedProposesSplit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, env := h.runJSON("pr", "open", "CHG-001", "users")
-	if errCode(env) != string(aerr.GatePRSize) || !strings.Contains(asJSON(t, env), "the diff is 7 changed lines; git.yaml allows 2 per PR. Proposed split: PR 1: T-01 (7 lines)") {
+	if errCode(env) != string(aerr.GatePRSize) || !strings.Contains(asJSON(t, env), "the diff is 13 changed lines; git.yaml allows 2 per PR. Proposed split: PR 1: T-01 (13 lines)") {
 		t.Errorf("oversized: %v", env)
 	}
 	if len(calls(t, log)) != before {
@@ -138,6 +138,46 @@ func TestPROversizedProposesSplit(t *testing.T) {
 	h.mustOK("pr", "open", "CHG-001", "users")
 	if len(calls(t, log)) == before {
 		t.Error("the PR opens within the allowed size")
+	}
+}
+
+// repoBuilt is a change whose only users task, T-01, is done: the PR's size is final.
+func repoBuilt(t *testing.T) (*harness, string) {
+	t.Helper()
+	h, tree := goGates(t)
+	h.mustOK("state", "enter", "CHG-001", "build", "--task", "T-01")
+	h.mustOK("gate", "baseline", "CHG-001", "T-01")
+	if out, err := commit(t, h, tree, "src/edge_test.go", "package src\n", goodMsg); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	h.checked(t, "src/edge_test.go")
+	h.reviewRound(t, "verdict: approved\n")
+	h.mustOK("gate", "run", "--stage", "full", "CHG-001", "T-01")
+	h.mustOK("build", "done", "CHG-001", "T-01")
+	h.mustOK("state", "exit", "CHG-001", "build", "--result", "ok")
+	return h, tree
+}
+
+// TestSizeWaitsForTheReposTasks (ADR 041; M5 full eval 5, users-v2-profile 1, phone-e164 2): a
+// draft PR opened while the repo's tasks are still being built is not asked about, since its size
+// still grows; the question comes once they are all done, and only once.
+func TestSizeWaitsForTheReposTasks(t *testing.T) {
+	h, tree, _, _ := building(t)
+	log := recordingGH(t, h)
+	if out, err := commit(t, h, tree, "src/more.go", "package src\n\nconst (\n\ta = 1\n\tb = 2\n)\n", goodMsg); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	h.mustOK("git", "push", "CHG-001", "users")
+	if err := os.WriteFile(filepath.Join(h.root, ".athel", "config", "git.yaml"), []byte("schema: athel/git@1\npr:\n  max_changed_lines: 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.mustOK("pr", "open", "CHG-001", "users")
+	h.mustOK("pr", "update", "CHG-001", "users")
+	if open := asJSON(t, h.mustOK("decide", "list", "CHG-001", "--open")); strings.Contains(open, "over git.yaml's limit") {
+		t.Errorf("T-01 is not done, so the size is not final: %s", open)
+	}
+	if !strings.Contains(strings.Join(calls(t, log), "\n"), "pr create") {
+		t.Error("the draft PR opens")
 	}
 }
 
@@ -245,7 +285,7 @@ func TestPRToolFailures(t *testing.T) {
 // TestSizeCardReplanGoesBackToPlanning (ADR 032): answering "re-plan" takes the change back to
 // planned, where the architect moves part of the work to a follow-up change.
 func TestSizeCardReplanGoesBackToPlanning(t *testing.T) {
-	h, tree, _, _ := building(t)
+	h, tree := repoBuilt(t)
 	recordingGH(t, h)
 	if out, err := commit(t, h, tree, "src/more.go", "package src\n\nconst (\n\ta = 1\n\tb = 2\n)\n", goodMsg); err != nil {
 		t.Fatalf("%v %s", err, out)

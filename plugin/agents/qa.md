@@ -63,7 +63,10 @@ Save your report, starting from `athel qa template`:
 - Give every location as `path:line-line`, with the path from the repository root
   and the file's own line numbers (open it with Read in the worktree), never positions in the
   diff.
-- Write one finding per bug. Each cites a rule ID from `athel review rules`.
+- Write one finding per bug. Each cites a rule ID from `athel review rules`. Severity follows
+  the reviewer's table, and a bug your kept failing test shows is at least **major**: that test
+  turns the gates red, so the task cannot finish until it is fixed, and a minor would let the
+  review approve a task its own gates refuse (ADR 041).
 
 A problem outside the task's scope is a side finding instead, starting from
 `athel finding template`: `athel finding add CHG-NNN - <<'EOF' … EOF`.

@@ -35,6 +35,30 @@ func TestReady(t *testing.T) {
 	}
 }
 
+// TestRepoDone (ADR 041): a repo's work is complete when its own tasks are, whatever the other
+// repos' state; a deferred task never holds it open.
+func TestRepoDone(t *testing.T) {
+	p := testPlan()
+	p.Tasks = append(p.Tasks, plan.Task{ID: "T-05", Repo: "orders", Deferred: true})
+	tests := []struct {
+		name string
+		recs []Task
+		repo string
+		want bool
+	}{
+		{"nothing built", nil, "users", false},
+		{"users half built", []Task{{ID: "T-01", Status: Done}, {ID: "T-02", Status: Done}}, "users", false},
+		{"orders done, users not", []Task{{ID: "T-03", Status: Done}}, "orders", true},
+		{"a task in progress", []Task{{ID: "T-03", Status: InProgress}}, "orders", false},
+		{"users done", []Task{{ID: "T-01", Status: Done}, {ID: "T-02", Status: Done}, {ID: "T-04", Status: Done}}, "users", true},
+	}
+	for _, tt := range tests {
+		if got := RepoDone(p, tt.recs, tt.repo); got != tt.want {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestStartAndFinish(t *testing.T) {
 	p := testPlan()
 	recs, err := Start(p, nil, "T-01", "2026-11-14T10:00:00.000Z")
