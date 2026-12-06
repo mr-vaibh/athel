@@ -56,3 +56,7 @@ cases:
   - {name: a local script named like a Node tool, command: ./tools/eslint --fix, expect: {decision: approve, rule: "7u"}}
   - {name: npx of an unknown package, command: npx some-package, expect: {decision: approve, rule: "7u"}}
   - {name: npm script that does not exist, command: npm run nope, expect: {decision: approve, rule: "7u"}}
+  - {name: pytest runs the repo's tests, command: pytest -q, expect: {decision: allow, rule: "10"}}
+  - {name: python -m pytest, command: python3 -m pytest -q, expect: {decision: allow, rule: "10"}}
+  - {name: pip install reaches PyPI and asks, command: pip install requests, expect: {decision: approve, rule: "11"}}
+  - {name: an unknown python module, command: python3 -m some_module, expect: {decision: approve, rule: "7u"}}

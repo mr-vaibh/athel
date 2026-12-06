@@ -107,3 +107,39 @@ func scriptWords(args []Word) (string, []Word, bool) {
 	}
 	return dir, pos, true
 }
+
+// envRunners run a command inside the project's Python environment: `uv run`, `poetry run`,
+// `pipenv run`. The runner is recorded (uv may install first) and the command it runs is judged
+// as if typed (M5.5-plan task 9).
+var envRunners = map[string]bool{"uv": true, "poetry": true, "pipenv": true}
+
+// runnerValueFlags take a value: the next word is not the command.
+var runnerValueFlags = map[string]bool{"--with": true, "--python": true, "-p": true, "--project": true, "--directory": true,
+	"--env-file": true, "--extra": true, "--group": true, "--package": true, "-C": true}
+
+func (w *walker) envRunner(c Command, via string) {
+	w.record(c)
+	args := c.Args[2:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case !a.Known:
+			w.p.unparseable("%s runs a command computed at run time", via)
+			return
+		case runnerValueFlags[a.Value]:
+			i++
+		case strings.HasPrefix(a.Value, "-"):
+		default:
+			words := make([]string, 0, len(args)-i)
+			for _, r := range args[i:] {
+				words = append(words, quote(r))
+			}
+			w.parseNested(strings.Join(words, " "), via, c)
+			return
+		}
+	}
+}
+
+func isEnvRun(base string, c Command) bool {
+	return envRunners[base] && len(c.Args) > 2 && c.Args[1].Known && c.Args[1].Value == "run"
+}
