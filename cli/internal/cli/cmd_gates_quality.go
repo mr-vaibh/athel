@@ -195,12 +195,55 @@ func (r *runCtx) judgeBuiltin(g gateTask, base *gateBaseline, gate gates.Gate, o
 	}
 }
 
+// judgeMissing judges a gate the repo has no tool for (M5.5-plan task 5). A gate the task does
+// not need is skipped in any language. With no SAST tool, the secret scan, which needs none,
+// still runs: a secret fails the gate, and nothing found leaves it unavailable, never green.
+// Otherwise the gate is unavailable and blocks unless waived (doc 06).
+func (r *runCtx) judgeMissing(g gateTask, base *gateBaseline, gate gates.Gate, o *gateOutcome) {
+	if why := r.notRequired(g, gate); why != "" {
+		o.Status, o.Summary = gates.Skipped, why
+		return
+	}
+	o.Status, o.Summary = "unavailable", "no "+gate.ID+" command for this repo (doc 06: the gate blocks unless a human waives it)"
+	if gate.Pass != gates.Security {
+		return
+	}
+	diff, err := r.gitOut(g.dir, "diff", "-U0", "--no-color", "--no-ext-diff", base.Head)
+	if err != nil {
+		return
+	}
+	for _, s := range gates.SecretsIn(addedLines(diff)) {
+		o.Details = append(o.Details, "secret in the added lines of "+s)
+	}
+	if len(o.Details) > 0 {
+		o.Status, o.Summary = gates.Fail, "a secret in the change; no SAST command for this repo"
+		return
+	}
+	o.Summary = "no SAST command for this repo; the secret scan of the added lines found nothing (doc 06: the gate blocks unless the security owner waives it)"
+}
+
+// notRequired says why a gate does not apply to this task, or "": mutation below HIGH risk,
+// performance with no latency budget.
+func (r *runCtx) notRequired(g gateTask, gate gates.Gate) string {
+	switch gate.Pass {
+	case gates.Mutation:
+		if risk, err := r.blastRisk(g.s, g.c.ID); err == nil && risk != "HIGH" && risk != "CRITICAL" {
+			return "not required: the change's risk is " + cmpOr(risk, "not assessed") + "; mutation runs at HIGH and CRITICAL"
+		}
+	case gates.Performance:
+		if _, ok := gates.Budget(g.task.RiskNotes); !ok {
+			return "not required: the task's risk_notes name no latency budget"
+		}
+	}
+	return ""
+}
+
 // judgePerformance benchmarks the packages the task changed against the latency budget its
 // risk_notes names; a budgeted task must add a benchmark.
 func (r *runCtx) judgePerformance(g gateTask, base *gateBaseline, o *gateOutcome) {
 	limit, ok := gates.Budget(g.task.RiskNotes)
 	if !ok {
-		o.Status, o.Summary = gates.Skipped, "not required: the task's risk_notes name no latency budget"
+		o.Status, o.Summary = gates.Skipped, r.notRequired(g, gates.Gate{Pass: gates.Performance})
 		return
 	}
 	diff, err := r.gitOut(g.dir, "diff", "-U0", "--no-color", "--no-ext-diff", base.Head)
@@ -248,7 +291,7 @@ func (r *runCtx) judgeMutation(g gateTask, base *gateBaseline, o *gateOutcome) {
 		return
 	}
 	if risk != "HIGH" && risk != "CRITICAL" {
-		o.Status, o.Summary = gates.Skipped, "not required: the change's risk is "+cmpOr(risk, "not assessed")+"; mutation runs at HIGH and CRITICAL"
+		o.Status, o.Summary = gates.Skipped, r.notRequired(g, gates.Gate{Pass: gates.Mutation})
 		return
 	}
 	mutants, err := r.changedMutants(g, base)

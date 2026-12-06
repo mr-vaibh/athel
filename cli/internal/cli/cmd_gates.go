@@ -422,7 +422,7 @@ func (r *runCtx) evaluateGate(g gateTask, base *gateBaseline, gate gates.Gate, n
 	}
 	switch {
 	case !gate.Available():
-		o.Status, o.Summary = "unavailable", "no "+gate.ID+" command for this repo (doc 06: the gate blocks unless a human waives it)"
+		r.judgeMissing(g, base, gate, &o)
 		return o
 	case gate.Builtin:
 		o.Status = gates.Pass

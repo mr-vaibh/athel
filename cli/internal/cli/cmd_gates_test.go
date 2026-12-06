@@ -489,6 +489,42 @@ end_of_record
 	}
 }
 
+// TestSkippedBeforeUnavailable (M5.5-plan task 5): a gate a task does not need is skipped in any
+// language, even one with no tool for it; and with no SAST tool the secret scan still runs, so a
+// secret fails the gate and its absence leaves it unavailable, never green.
+func TestSkippedBeforeUnavailable(t *testing.T) {
+	h, tree := goGates(t)
+	// "bare" is tried before Go and has only a unit command: no mutation, performance or SAST tool.
+	cfg := "schema: athel/gates@1\nlanguages:\n  - id: bare\n    detect: [go.mod]\n    gates:\n      unit: [{command: [go, test, ./...], format: exit}]\n"
+	if err := os.WriteFile(filepath.Join(h.root, ".athel", "config", "gates.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.mustOK("gate", "baseline", "CHG-001", "T-01")
+	h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01")
+	for gate, want := range map[string]string{"mutation": "skipped", "performance": "skipped", "coverage": "unavailable", "security-scan": "unavailable"} {
+		if got := lastStatus(t, h, gate); got != want {
+			t.Errorf("%s is %s, want %s", gate, got, want)
+		}
+	}
+	if show := asJSON(t, h.mustOK("gate", "show", "CHG-001", "T-01")); !strings.Contains(show, "no SAST command for this repo; the secret scan of the added lines found nothing") {
+		t.Errorf("the summary says what ran: %s", show)
+	}
+	// Athel's commit check already refuses a secret; the gate also reads what is not committed yet.
+	if err := os.WriteFile(filepath.Join(tree, "src", "conf.go"), []byte("package src\n\nconst token = \"ghp_0123456789abcdefghijABCDEFGHIJ012345\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", tree, "add", "src/conf.go").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01")
+	if got := lastStatus(t, h, "security-scan"); got != "fail" {
+		t.Errorf("a secret fails the gate with no SAST tool: %s", got)
+	}
+	if show := asJSON(t, h.mustOK("gate", "show", "CHG-001", "T-01")); !strings.Contains(show, "secret in the added lines of src/conf.go (github-token)") || strings.Contains(show, "ghp_0123") {
+		t.Errorf("the secret is named by file and kind, never its value: %s", show)
+	}
+}
+
 // lastStatus is a gate's status in the task's latest gate run.
 func lastStatus(t *testing.T, h *harness, gate string) string {
 	t.Helper()
