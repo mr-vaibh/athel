@@ -216,7 +216,8 @@
                 "format": {
                   "enum": [
                     "govulncheck",
-                    "npm-audit"
+                    "npm-audit",
+                    "pip-audit"
                   ]
                 },
                 "when": {

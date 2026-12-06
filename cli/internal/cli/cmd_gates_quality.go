@@ -50,8 +50,14 @@ func (b *gateBaseline) record(gate gates.Gate, g gateTask, exit int, out, profil
 	case gates.NewFindings:
 		b.Lint, _ = lintLines(gate.Format, g.dir, out) // unreadable on base: every finding counts later
 	case gates.Complexity:
-		lines, _ := gates.ESLintLines(out, realDir(g.dir), complexityRules...)
-		b.Complexity = strings.Join(lines, "\n")
+		b.Complexity, _ = complexityLines(gate.Format, g.dir, out)
+	case gates.ExitZero:
+		if gate.Format == gates.FormatLintLines {
+			if b.Findings == nil {
+				b.Findings = map[string]string{}
+			}
+			b.Findings[gate.ID] = out
+		}
 	case gates.Tests:
 		if gate.Format != gates.FormatExit {
 			b.Tests, _ = readTests(gate.Format, g.dir, out, profile) // unreadable on base: every failure counts later
@@ -91,15 +97,25 @@ func lintLines(format, dir, out string) (string, error) {
 
 // judgeComplexityFindings: no function newly over doc 06's limits, by the complexity command's
 // findings against the baseline's (a repo with no Go analysis, M5.5 task 7).
-func judgeComplexityFindings(g gateTask, base *gateBaseline, out string, o *gateOutcome) {
-	lines, err := gates.ESLintLines(out, realDir(g.dir), complexityRules...)
+func judgeComplexityFindings(g gateTask, base *gateBaseline, gate gates.Gate, out string, o *gateOutcome) {
+	lines, err := complexityLines(gate.Format, g.dir, out)
 	if err != nil {
 		o.Status, o.Summary, o.Details = gates.Fail, err.Error(), tail(out)
 		return
 	}
-	if found := gates.NewLines(base.Complexity, strings.Join(lines, "\n")); len(found) > 0 {
+	if found := gates.NewLines(base.Complexity, lines); len(found) > 0 {
 		o.Status, o.Summary, o.Details = gates.Fail, "functions newly over doc 06's complexity limits (15, 80 lines)", found
 	}
+}
+
+// complexityLines is a complexity command's findings as lint lines: ESLint's complexity rules, or
+// a linter run with only its complexity rules selected (ruff).
+func complexityLines(format, dir, out string) (string, error) {
+	if format != gates.FormatESLint {
+		return out, nil
+	}
+	lines, err := gates.ESLintLines(out, realDir(dir), complexityRules...)
+	return strings.Join(lines, "\n"), err
 }
 
 // readTests reads a unit gate's per-test results in its format: from the report file the
@@ -488,7 +504,10 @@ func (r *runCtx) judgeContract(g gateTask, o *gateOutcome) {
 // the added lines, and, when a dependency manifest changed, govulncheck's findings.
 // sastLines is a SAST command's findings as lint lines: gosec's, or eslint-plugin-security's.
 func sastLines(format, dir, out string) (string, error) {
-	if format != gates.FormatESLint {
+	switch format {
+	case gates.FormatLintLines:
+		return out, nil // a linter run with only its security rules selected (ruff's S)
+	case gates.FormatGosec:
 		return gates.GosecLines(out), nil
 	}
 	lines, err := gates.ESLintLines(out, realDir(dir), gates.SecurityRules...)
@@ -568,8 +587,8 @@ func (r *runCtx) audit(g gateTask) ([]gates.Vuln, string) {
 	if err != nil {
 		return nil, err.Error()
 	}
-	if a.Format == gates.FormatNpmAudit {
-		found, perr := gates.NpmAudit(out) // npm audit exits 1 when it finds something
+	if read, ok := map[string]func(string) ([]gates.Vuln, error){gates.FormatNpmAudit: gates.NpmAudit, gates.FormatPipAudit: gates.PipAudit}[a.Format]; ok {
+		found, perr := read(out) // these audits exit 1 when they find something
 		if perr != nil {
 			return nil, perr.Error() + ": " + strings.Join(tail(out), " ")
 		}
