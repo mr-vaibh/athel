@@ -43,6 +43,9 @@ type Case struct {
 	Kinds   []string          `yaml:"kinds"`
 	Seed    map[string]string `yaml:"seed"`
 	Planted Planted           `yaml:"planted"`
+	// Regrade are the commands the grader re-runs for a repo that is not Go (M5.5): its install
+	// and its format, lint, types and unit tools. "{base}" is the base commit. Empty: Go's gates.
+	Regrade [][]string `yaml:"regrade"`
 }
 
 func here() string {
@@ -50,9 +53,10 @@ func here() string {
 	return filepath.Dir(self)
 }
 
-// Load reads cases.yaml; PRD paths become absolute.
-func Load() ([]Case, error) {
-	b, err := os.ReadFile(filepath.Join(here(), "cases.yaml"))
+// Load reads a cases file of this folder (cases.yaml, M4's; cases-m55.yaml, M5.5's TypeScript
+// and Python PRDs); PRD paths become absolute.
+func Load(file string) ([]Case, error) {
+	b, err := os.ReadFile(filepath.Join(here(), file)) //nolint:gosec // a cases file of this folder, named by the test
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +66,7 @@ func Load() ([]Case, error) {
 		Cases []Case `yaml:"cases"`
 	}
 	if err := dec.Decode(&doc); err != nil {
-		return nil, fmt.Errorf("cases.yaml: %w", err)
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	for i := range doc.Cases {
 		doc.Cases[i].PRD = filepath.Join(here(), doc.Cases[i].PRD)
@@ -131,8 +135,19 @@ func TreeHash(dir string) (string, error) {
 }
 
 // Gates are what the grader re-runs on a fresh clone of the pushed branch: doc 06's format,
-// lint (zero new errors versus base), build, types and unit gates for the Go repos.
-func Gates(base string) [][]string {
+// lint (zero new errors versus base), build, types and unit gates; Go's unless the case names
+// its own.
+func Gates(c Case, base string) [][]string {
+	if len(c.Regrade) > 0 {
+		out := make([][]string, len(c.Regrade))
+		for i, g := range c.Regrade {
+			out[i] = make([]string, len(g))
+			for j, a := range g {
+				out[i][j] = strings.ReplaceAll(a, "{base}", base)
+			}
+		}
+		return out
+	}
 	return [][]string{
 		{"gofmt", "-l", "."},
 		{"go", "vet", "./..."},
@@ -146,14 +161,18 @@ func Gates(base string) [][]string {
 // RerunGates runs Gates in dir, a git checkout whose history holds base, and lists every one
 // that fails; a tool that is not installed is a problem too, so a run is never valid on fewer
 // gates than it claims.
-func RerunGates(dir, base string, env []string) []string {
+func RerunGates(dir string, gates [][]string, env []string) []string {
 	var problems []string
-	for _, g := range Gates(base) {
-		if _, err := exec.LookPath(g[0]); err != nil {
+	for _, g := range gates {
+		tool := g[0]
+		if strings.Contains(tool, "/") { // the repo's own tool, installed by an earlier step
+			tool = filepath.Join(dir, tool)
+		}
+		if _, err := exec.LookPath(tool); err != nil {
 			problems = append(problems, g[0]+" is not installed, so its gate cannot be re-run")
 			continue
 		}
-		cmd := exec.Command(g[0], g[1:]...) //nolint:gosec // the fixed gate list
+		cmd := exec.Command(tool, g[1:]...) //nolint:gosec // the case's fixed gate list
 		cmd.Dir, cmd.Env = dir, append(os.Environ(), env...)
 		out, err := cmd.CombinedOutput()
 		if err != nil || (g[0] == "gofmt" && strings.TrimSpace(string(out)) != "") {

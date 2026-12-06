@@ -364,7 +364,7 @@ func recheck(sb *evalkit.Sandbox, c Case, branch, base string, a *Artifacts) err
 	if _, err := gitEnv(sb, sb.Dir, "clone", "-q", "--branch", branch, url, tree); err != nil {
 		return err
 	}
-	a.GateProblems = RerunGates(tree, base, sb.Env())
+	a.GateProblems = RerunGates(tree, Gates(c, base), sb.Env())
 	if a.Lines, err = ChangedLines(tree, base, "HEAD"); err != nil {
 		return err
 	}
@@ -385,7 +385,12 @@ func TestEvals(t *testing.T) {
 	if tl.Claude, err = exec.LookPath("claude"); err != nil {
 		t.Fatal(err)
 	}
-	cases, err := Load()
+	// ATHEL_EVALS_SET=m55 runs M5.5's TypeScript and Python PRDs instead of M4's Go ones.
+	file, name := "cases.yaml", "m4-build"
+	if os.Getenv("ATHEL_EVALS_SET") == "m55" {
+		file, name = "cases-m55.yaml", "m55-build"
+	}
+	cases, err := Load(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,9 +414,9 @@ func TestEvals(t *testing.T) {
 			t.Logf("%s run %d: valid=%v %v", c.ID, run, r.Grade.Valid, r.Grade.Problems)
 		}
 	}
-	doc := map[string]any{"schema": "athel-evals/m4-build@1", "model": set.Model, "runs_per_case": set.Runs,
+	doc := map[string]any{"schema": "athel-evals/" + name + "@1", "model": set.Model, "runs_per_case": set.Runs,
 		"valid": valid, "runs": total, "cost_usd": cost, "cases": results}
-	p, err := evalkit.WriteHistory(filepath.Join("..", "..", "history"), "m4-build", started, tl, doc)
+	p, err := evalkit.WriteHistory(filepath.Join("..", "..", "history"), name, started, tl, doc)
 	if err != nil {
 		t.Fatal(err)
 	}

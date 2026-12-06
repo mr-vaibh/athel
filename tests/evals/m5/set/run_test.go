@@ -416,7 +416,7 @@ func recheck(sb *evalkit.Sandbox, c Case, w workRepo, a *Artifacts) error {
 	if err := gitIn(sb, sb.Dir, "clone", "-q", "--branch", w.Branch, sb.Layout.Repos[w.Name].Bare, tree); err != nil {
 		return err
 	}
-	if p := build.RerunGates(tree, w.BaseHead, sb.Env()); len(p) > 0 {
+	if p := build.RerunGates(tree, build.Gates(build.Case{}, w.BaseHead), sb.Env()); len(p) > 0 {
 		a.GateProblems[w.Name] = p
 	}
 	if w.Name == c.Planted.Repo {
