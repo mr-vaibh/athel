@@ -149,3 +149,26 @@ func TestParseLCOV(t *testing.T) {
 		t.Errorf("an empty report: %+v %v", p, err)
 	}
 }
+
+func TestESLintLines(t *testing.T) {
+	out := `> eslint
+[{"filePath":"/w/repo/src/a.ts","messages":[{"ruleId":"no-unused-vars","line":3,"column":7,"message":"'x' is unused."},
+ {"ruleId":"complexity","line":10,"column":1,"message":"Function 'f' has a complexity of 17."},{"ruleId":null,"line":1,"column":1,"message":"Parsing error"}]},
+ {"filePath":"/w/repo/src/b.ts","messages":[]}]`
+	all, err := ESLintLines(out, "/w/repo")
+	want := []string{"src/a.ts:3:7: no-unused-vars 'x' is unused.", "src/a.ts:10:1: complexity Function 'f' has a complexity of 17.", "src/a.ts:1:1: parse Parsing error"}
+	if err != nil || !reflect.DeepEqual(all, want) {
+		t.Errorf("%q %v", all, err)
+	}
+	if only, _ := ESLintLines(out, "/w/repo", "complexity", "max-lines-per-function"); len(only) != 1 || !strings.Contains(only[0], "complexity of 17") {
+		t.Errorf("only the named rules: %q", only)
+	}
+	if got := NewLines("", strings.Join(all, "\n")); len(got) != 3 {
+		t.Errorf("the lines are NewLines' shape: %q", got)
+	}
+	for _, bad := range []string{"no json", "[{\"filePath\": 3}]"} {
+		if _, err := ESLintLines(bad, "/w"); err == nil {
+			t.Errorf("%q must be an error", bad)
+		}
+	}
+}

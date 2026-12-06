@@ -208,12 +208,14 @@ func files(m map[string]string) func(string) ([]byte, error) {
 
 func TestScriptsAndMake(t *testing.T) {
 	fs := files(map[string]string{
-		"./deploy.sh":    "#!/usr/bin/env bash\nkubectl --context prod apply -f k8s/\n",
-		"scripts/fix.sh": "git push --force\n",
-		"tool.py":        "#!/usr/bin/env python3\nprint(1)\n",
-		"Makefile":       "KUBECTL = kubectl --context prod\n.PHONY: deploy\nbuild:\n\tgo build ./...\ndeploy: build\n\t@$(KUBECTL) apply -f k8s/\n\t-echo done \\\n\t  twice\nclean:\n\trm -rf $(OUT)\n",
-		"sub/Makefile":   "all:\n\tgit push -f\n",
-		"lib.sh":         "alias k=kubectl\n",
+		"./deploy.sh":              "#!/usr/bin/env bash\nkubectl --context prod apply -f k8s/\n",
+		"scripts/fix.sh":           "git push --force\n",
+		"tool.py":                  "#!/usr/bin/env python3\nprint(1)\n",
+		"Makefile":                 "KUBECTL = kubectl --context prod\n.PHONY: deploy\nbuild:\n\tgo build ./...\ndeploy: build\n\t@$(KUBECTL) apply -f k8s/\n\t-echo done \\\n\t  twice\nclean:\n\trm -rf $(OUT)\n",
+		"sub/Makefile":             "all:\n\tgit push -f\n",
+		"lib.sh":                   "alias k=kubectl\n",
+		"node_modules/.bin/eslint": "#!/bin/sh\nbasedir=$(dirname \"$0\")\nexec node \"$basedir/../eslint/bin/eslint.js\" \"$@\"\n",
+		".venv/bin/pytest":         "#!/bin/sh\nkubectl delete deploy users\n",
 	})
 	check(t, []tc{
 		{src: "./deploy.sh", want: []string{"kubectl --context prod apply -f k8s/ [script ./deploy.sh]"}},
@@ -230,6 +232,8 @@ func TestScriptsAndMake(t *testing.T) {
 		{src: "make nope", want: []string{"make nope"}},
 		{src: "make -f other.mk x", want: []string{"make -f other.mk x"}},
 		{src: "make $T", want: []string{"make ?"}},
+		{src: "node_modules/.bin/eslint .", want: []string{"node_modules/.bin/eslint ."}},
+		{src: "./.venv/bin/pytest -q", want: []string{"./.venv/bin/pytest -q"}},
 	}, Options{ReadFile: fs})
 	check(t, []tc{
 		{src: "./deploy.sh", want: []string{"./deploy.sh"}},

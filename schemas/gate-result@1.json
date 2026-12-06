@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.athel.invalid/gate-result@1.json",
   "title": "athel/gate-result@1",
-  "description": "Gate evidence for one task (.athel/changes/CHG-NNN/gates/T-NN.yaml, doc 06 \u00a7Quality gates, FR-BUILD-009): the baseline taken before the task's first edit and every gate run, judged against it by the CLI.",
+  "description": "Gate evidence for one task (.athel/changes/CHG-NNN/gates/T-NN.yaml, doc 06 §Quality gates, FR-BUILD-009): the baseline taken before the task's first edit and every gate run, judged against it by the CLI.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -104,6 +104,10 @@
             "type": "string"
           },
           "description": "govulncheck findings on base, by ID; absent when the audit did not run there"
+        },
+        "complexity": {
+          "type": "string",
+          "description": "a complexity command's findings on base (ESLint), absent for Go"
         }
       }
     },

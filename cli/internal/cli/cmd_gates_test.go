@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,17 +211,25 @@ func TestGateRefusal(t *testing.T) {
 
 func TestGateNodeDefaults(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"scripts":{"lint":"eslint .","test":"node --test"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var have []string
-	for _, g := range gates.Builtin().Defaults(gates.Node, repoFacts(dir)) {
-		if len(g.Command) > 0 {
-			have = append(have, g.ID+"="+strings.Join(g.Command, " "))
+	commands := func(pkg string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkg), 0o600); err != nil {
+			t.Fatal(err)
 		}
+		var have []string
+		for _, g := range gates.Builtin().Defaults(gates.Node, repoFacts(dir)) {
+			if len(g.Command) > 0 {
+				have = append(have, g.ID+"="+strings.Join(g.Command, " "))
+			}
+		}
+		return strings.Join(have, ",")
 	}
-	if strings.Join(have, ",") != "lint=npm run --silent lint,unit=npm run --silent test" {
-		t.Errorf("%v", have)
+	if got := commands(`{"scripts":{"lint":"eslint .","test":"mocha"}}`); got != "lint=npm run --silent lint,unit=npm run --silent test" {
+		t.Errorf("an unknown runner's scripts: %v", got)
+	}
+	// A test script that runs node --test gets per-test results and coverage (M5.5 task 7).
+	if got := commands(`{"scripts":{"test":"node --test"}}`); got != "unit=node --test --test-reporter=junit --test-reporter-destination={profile},coverage=node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination={profile}" {
+		t.Errorf("node --test: %v", got)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{`), 0o600); err != nil {
 		t.Fatal(err)
@@ -610,16 +619,59 @@ func (f installFixture) auditTrail() string {
 	return trail
 }
 
+// TestESLintFindings (M5.5-plan task 7): lint and complexity from ESLint's JSON, run from the
+// worktree's node_modules/.bin, are judged against the baseline like any linter's lines.
+func TestESLintFindings(t *testing.T) {
+	h, tree := goGates(t)
+	eslint := `#!/bin/sh
+cx=''
+case "$*" in *complexity*) cx=',{"ruleId":"complexity","line":1,"column":1,"message":"old complex"}'; [ -f src/complex ] && cx="$cx"',{"ruleId":"max-lines-per-function","line":9,"column":1,"message":"Function f has too many lines (95)."}' ;; esac
+lint=''; [ -f src/lint ] && lint=',{"ruleId":"no-console","line":3,"column":1,"message":"Unexpected console statement."}'
+printf '[{"filePath":"%s/main.go","messages":[{"ruleId":"semi","line":1,"column":1,"message":"old"}%s%s]}]' "$PWD" "$cx" "$lint"
+exit 1
+`
+	if err := os.MkdirAll(filepath.Join(tree, "node_modules", ".bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, "node_modules", ".bin", "eslint"), []byte(eslint), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "schema: athel/gates@1\nlanguages:\n  - id: eslinted\n    detect: [go.mod]\n    gates:\n" +
+		"      lint: [{command: [node_modules/.bin/eslint, --format, json, .], format: eslint-json}]\n" +
+		"      complexity: [{command: [node_modules/.bin/eslint, --format, json, --rule, 'complexity: [error, 15]', .], format: eslint-json}]\n"
+	if err := os.WriteFile(filepath.Join(h.root, ".athel", "config", "gates.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.mustOK("gate", "baseline", "CHG-001", "T-01")
+	h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01")
+	if l, c := lastStatus(t, h, "lint"), lastStatus(t, h, "complexity"); l != "pass" || c != "pass" {
+		t.Fatalf("old findings do not count: lint %s, complexity %s", l, c)
+	}
+	for _, marker := range []string{"src/lint", "src/complex"} {
+		if out, err := commit(t, h, tree, marker, "x\n", goodMsg); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01")
+	show := asJSON(t, h.mustOK("gate", "show", "CHG-001", "T-01"))
+	for _, want := range []string{"main.go:3:1: no-console Unexpected console statement.", "main.go:9:1: max-lines-per-function Function f has too many lines (95)."} {
+		if !strings.Contains(show, want) {
+			t.Errorf("lacks the new finding %q", want)
+		}
+	}
+	if d := fmt.Sprint(lastResult(t, h, "complexity")["details"]); strings.Contains(d, "old complex") {
+		t.Errorf("a finding already on base is not reported as new: %s", d)
+	}
+	if l, c := lastStatus(t, h, "lint"), lastStatus(t, h, "complexity"); l != "fail" || c != "fail" {
+		t.Errorf("new findings fail: lint %s, complexity %s", l, c)
+	}
+}
+
 // lastStatus is a gate's status in the task's latest gate run.
 func lastStatus(t *testing.T, h *harness, gate string) string {
 	t.Helper()
-	runs := h.mustOK("gate", "show", "CHG-001", "T-01")["runs"].([]any)
-	for _, r := range runs[len(runs)-1].(map[string]any)["results"].([]any) {
-		if res := r.(map[string]any); res["gate"] == gate {
-			return res["status"].(string)
-		}
-	}
-	return ""
+	s, _ := lastResult(t, h, gate)["status"].(string)
+	return s
 }
 
 func TestRepoFacts(t *testing.T) {

@@ -175,6 +175,64 @@ func TestInstallFor(t *testing.T) {
 	}
 }
 
+// TestNodeGateCommands (M5.5-plan task 7): the repo's own tools with fixed report formats come
+// first, its scripts after; a runner gives coverage only when it can write lcov.
+func TestNodeGateCommands(t *testing.T) {
+	set := func(xs ...string) map[string]bool {
+		m := map[string]bool{}
+		for _, x := range xs {
+			m[x] = true
+		}
+		return m
+	}
+	cmds := func(r Repo) map[string]string {
+		out := map[string]string{}
+		for _, g := range Builtin().Defaults(Node, r) {
+			if len(g.Command) > 0 {
+				out[g.ID] = strings.Join(g.Command, " ") + " [" + g.Format + "]"
+			}
+		}
+		return out
+	}
+	jest := cmds(Repo{Bins: set("jest", "eslint", "prettier", "tsc"), Files: set("tsconfig.json")})
+	for id, want := range map[string]string{
+		"format":     "node_modules/.bin/prettier --list-different . [exit]",
+		"lint":       "node_modules/.bin/eslint --format json . [eslint-json]",
+		"build":      "node_modules/.bin/tsc --noEmit -p . [exit]",
+		"types":      "node_modules/.bin/tsc --noEmit -p . [exit]",
+		"unit":       "node_modules/.bin/jest --ci --json --outputFile={profile} [jest-json]",
+		"coverage":   "node_modules/.bin/jest --ci --coverage --coverageReporters=lcovonly --coverageDirectory={profile-dir} [lcov]",
+		"complexity": "node_modules/.bin/eslint --format json --no-inline-config --rule complexity: [error, 15] --rule max-lines-per-function: [error, 80] . [eslint-json]",
+	} {
+		if jest[id] != want {
+			t.Errorf("jest repo %s: %q, want %q", id, jest[id], want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		repo Repo
+		gate string
+		want string
+	}{
+		{"vitest unit", Repo{Bins: set("vitest")}, "unit", "node_modules/.bin/vitest run --reporter=junit --outputFile={profile} [junit]"},
+		{"vitest coverage", Repo{Bins: set("vitest"), Deps: set("@vitest/coverage-v8")}, "coverage",
+			"node_modules/.bin/vitest run --coverage.enabled --coverage.reporter=lcovonly --coverage.reportsDirectory={profile-dir} [lcov]"},
+		{"vitest without its coverage package", Repo{Bins: set("vitest")}, "coverage", ""},
+		{"the build script first", Repo{Bins: set("tsc"), Files: set("tsconfig.json"), Scripts: set("build")}, "build", "npm run --silent build [exit]"},
+		{"the typecheck script first", Repo{Scripts: set("typecheck")}, "types", "npm run --silent typecheck [exit]"},
+		{"node:test unit", Repo{Scripts: set("test"), ScriptBodies: map[string]string{"test": "node --test test/"}}, "unit", "node --test --test-reporter=junit --test-reporter-destination={profile} [junit]"},
+		{"node:test coverage", Repo{Scripts: set("test"), ScriptBodies: map[string]string{"test": "node --test"}}, "coverage",
+			"node --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination={profile} [lcov]"},
+		{"an unknown runner: the script", Repo{Scripts: set("test"), ScriptBodies: map[string]string{"test": "mocha"}}, "unit", "npm run --silent test [exit]"},
+		{"an unknown runner: no coverage", Repo{Scripts: set("test"), ScriptBodies: map[string]string{"test": "mocha"}}, "coverage", ""},
+		{"the lint script", Repo{Scripts: set("lint")}, "lint", "npm run --silent lint [lint-lines]"},
+	} {
+		if got := cmds(tc.repo)[tc.gate]; got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestFindingsAgainstBaseline(t *testing.T) {
 	base := "main.go:14:12: G114: Use of net/http serve function (gosec)\n1 issues:\n* gosec: 1\n"
 	now := "main.go:20:12: G114: Use of net/http serve function (gosec)\napi/a.go:3:1: exported func X should have comment (revive)\n2 issues:\n"

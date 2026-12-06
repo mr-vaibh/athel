@@ -52,6 +52,10 @@ const (
 // coverage profile or tracefile, or a test report (JUnit, Jest JSON).
 const ProfilePlaceholder = "{profile}"
 
+// ProfileDirPlaceholder is replaced by a fresh folder for tools that write their report into a
+// folder (Jest's and Vitest's lcov.info); the CLI reads lcov.info there.
+const ProfileDirPlaceholder = "{profile-dir}"
+
 // Who may waive a gate (doc 06 table; waivers come in M4 task 09).
 const (
 	Never         = "never"
