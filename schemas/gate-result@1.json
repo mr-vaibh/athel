@@ -108,6 +108,13 @@
         "complexity": {
           "type": "string",
           "description": "a complexity command's findings on base (ESLint), absent for Go"
+        },
+        "findings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "other gates' lint-line findings on base, by gate (a type checker's errors)"
         }
       }
     },

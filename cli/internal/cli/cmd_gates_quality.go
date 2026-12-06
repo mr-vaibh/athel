@@ -50,14 +50,20 @@ func (b *gateBaseline) record(gate gates.Gate, g gateTask, exit int, out, profil
 	case gates.NewFindings:
 		b.Lint, _ = lintLines(gate.Format, g.dir, out) // unreadable on base: every finding counts later
 	case gates.Complexity:
-		lines, _ := gates.ESLintLines(out, realDir(g.dir), complexityRules...)
-		b.Complexity = strings.Join(lines, "\n")
+		b.Complexity, _ = complexityLines(gate.Format, g.dir, out)
+	case gates.ExitZero:
+		if gate.Format == gates.FormatLintLines {
+			if b.Findings == nil {
+				b.Findings = map[string]string{}
+			}
+			b.Findings[gate.ID] = out
+		}
 	case gates.Tests:
 		if gate.Format != gates.FormatExit {
 			b.Tests, _ = readTests(gate.Format, g.dir, out, profile) // unreadable on base: every failure counts later
 		}
 	case gates.Security:
-		b.Security = gates.GosecLines(out)
+		b.Security, _ = sastLines(gate.Format, g.dir, out) // unreadable on base: every finding counts later
 	case gates.Coverage:
 		if p, err := readProfile(g.dir, profile, gate.Format); err == nil {
 			total := p.Total()
@@ -91,15 +97,25 @@ func lintLines(format, dir, out string) (string, error) {
 
 // judgeComplexityFindings: no function newly over doc 06's limits, by the complexity command's
 // findings against the baseline's (a repo with no Go analysis, M5.5 task 7).
-func judgeComplexityFindings(g gateTask, base *gateBaseline, out string, o *gateOutcome) {
-	lines, err := gates.ESLintLines(out, realDir(g.dir), complexityRules...)
+func judgeComplexityFindings(g gateTask, base *gateBaseline, gate gates.Gate, out string, o *gateOutcome) {
+	lines, err := complexityLines(gate.Format, g.dir, out)
 	if err != nil {
 		o.Status, o.Summary, o.Details = gates.Fail, err.Error(), tail(out)
 		return
 	}
-	if found := gates.NewLines(base.Complexity, strings.Join(lines, "\n")); len(found) > 0 {
+	if found := gates.NewLines(base.Complexity, lines); len(found) > 0 {
 		o.Status, o.Summary, o.Details = gates.Fail, "functions newly over doc 06's complexity limits (15, 80 lines)", found
 	}
+}
+
+// complexityLines is a complexity command's findings as lint lines: ESLint's complexity rules, or
+// a linter run with only its complexity rules selected (ruff).
+func complexityLines(format, dir, out string) (string, error) {
+	if format != gates.FormatESLint {
+		return out, nil
+	}
+	lines, err := gates.ESLintLines(out, realDir(dir), complexityRules...)
+	return strings.Join(lines, "\n"), err
 }
 
 // readTests reads a unit gate's per-test results in its format: from the report file the
@@ -486,8 +502,25 @@ func (r *runCtx) judgeContract(g gateTask, o *gateOutcome) {
 
 // judgeSecurity is doc 06's security-scan: gosec findings new against the baseline, secrets in
 // the added lines, and, when a dependency manifest changed, govulncheck's findings.
-func (r *runCtx) judgeSecurity(g gateTask, base *gateBaseline, out string, o *gateOutcome) {
-	for _, f := range gates.NewLines(base.Security, gates.GosecLines(out)) {
+// sastLines is a SAST command's findings as lint lines: gosec's, or eslint-plugin-security's.
+func sastLines(format, dir, out string) (string, error) {
+	switch format {
+	case gates.FormatLintLines:
+		return out, nil // a linter run with only its security rules selected (ruff's S)
+	case gates.FormatGosec:
+		return gates.GosecLines(out), nil
+	}
+	lines, err := gates.ESLintLines(out, realDir(dir), gates.SecurityRules...)
+	return strings.Join(lines, "\n"), err
+}
+
+func (r *runCtx) judgeSecurity(g gateTask, base *gateBaseline, gate gates.Gate, out string, o *gateOutcome) {
+	sast, err := sastLines(gate.Format, g.dir, out)
+	if err != nil {
+		o.Status, o.Summary, o.Details = gates.Fail, err.Error(), tail(out)
+		return
+	}
+	for _, f := range gates.NewLines(base.Security, sast) {
 		o.Details = append(o.Details, "new SAST finding: "+f)
 	}
 	diff, err := r.gitOut(g.dir, "diff", "-U0", "--no-color", "--no-ext-diff", base.Head)
@@ -518,7 +551,7 @@ func (r *runCtx) judgeSecurity(g gateTask, base *gateBaseline, out string, o *ga
 // it could not run. A finding on base, such as one in the Go toolchain, is not this change's
 // (doc 06: "no new vulnerable dependency"), so it is noted and does not fail the gate.
 func (r *runCtx) auditDependencies(g gateTask, base *gateBaseline, o *gateOutcome) string {
-	found, why := r.govulncheck(g)
+	found, why := r.audit(g)
 	if why != "" {
 		return why
 	}
@@ -536,19 +569,34 @@ func (r *runCtx) auditDependencies(g gateTask, base *gateBaseline, o *gateOutcom
 	return ""
 }
 
-// govulncheck runs the audit in the task's worktree: its findings, or why it could not run.
-func (r *runCtx) govulncheck(g gateTask) ([]gates.Vuln, string) {
-	argv := []string{"govulncheck", "./..."}
-	if why := r.gateRefusal(g.dir, argv); why != "" {
+// audit runs the repo's language's dependency audit in the task's worktree (govulncheck, npm
+// audit): its findings, or why it could not run.
+func (r *runCtx) audit(g gateTask) ([]gates.Vuln, string) {
+	table, lang, facts, err := r.languageOf(g)
+	if err != nil {
+		return nil, err.Error()
+	}
+	a, ok := table.AuditFor(lang, facts)
+	if !ok {
+		return nil, "Athel has no dependency audit for this repo (" + cmpOr(lang, "unknown language") + ")"
+	}
+	if why := r.gateRefusal(g.dir, a.Command); why != "" {
 		return nil, why
 	}
-	exit, out, _, err := r.runGateCommand(g.dir, argv)
-	found := gates.Vulnerabilities(out)
-	switch {
-	case err != nil:
+	exit, out, _, err := r.runGateCommand(g.dir, a.Command)
+	if err != nil {
 		return nil, err.Error()
-	case exit != 0 && len(found) == 0:
-		return nil, "govulncheck exited " + fmt.Sprint(exit) + ": " + strings.Join(tail(out), " ")
+	}
+	if read, ok := map[string]func(string) ([]gates.Vuln, error){gates.FormatNpmAudit: gates.NpmAudit, gates.FormatPipAudit: gates.PipAudit}[a.Format]; ok {
+		found, perr := read(out) // these audits exit 1 when they find something
+		if perr != nil {
+			return nil, perr.Error() + ": " + strings.Join(tail(out), " ")
+		}
+		return found, ""
+	}
+	found := gates.Vulnerabilities(out)
+	if exit != 0 && len(found) == 0 {
+		return nil, a.Command[0] + " exited " + fmt.Sprint(exit) + ": " + strings.Join(tail(out), " ")
 	}
 	return found, ""
 }
@@ -559,7 +607,7 @@ func (r *runCtx) baseVulns(g gateTask, list []gates.Gate) []string {
 	if !slices.ContainsFunc(list, func(gate gates.Gate) bool { return gate.Pass == gates.Security }) || !gates.MayChangeDependencies(g.task.Paths) {
 		return nil
 	}
-	found, why := r.govulncheck(g)
+	found, why := r.audit(g)
 	if why != "" {
 		return nil
 	}

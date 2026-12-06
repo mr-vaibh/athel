@@ -81,3 +81,63 @@ func TestSecurityGateDefault(t *testing.T) {
 		t.Errorf("%+v", sec)
 	}
 }
+
+func TestNpmAudit(t *testing.T) {
+	out := `npm warn audit
+{"auditReportVersion":2,"vulnerabilities":{
+ "minimist":{"name":"minimist","severity":"critical","range":"<=0.2.3","via":[{"source":1096416,"name":"minimist","title":"Prototype Pollution","url":"https://github.com/advisories/GHSA-xvch-5gv4-984h","severity":"critical","range":"<0.2.4"}],"fixAvailable":true},
+ "mkdirp":{"name":"mkdirp","severity":"critical","range":"0.4.1 - 0.5.1","via":["minimist"],"fixAvailable":{"name":"mkdirp","version":"1.0.4","isSemVerMajor":true}},
+ "left":{"name":"left","severity":"low","range":"*","via":[{"source":42,"name":"left","url":""}],"fixAvailable":false},
+ "lodash":{"name":"lodash","severity":"high","range":"<4.17.21","via":[{"source":1,"url":"https://github.com/advisories/GHSA-35jh-r3h4-6jhm"}],"fixAvailable":{"name":"lodash","version":"4.17.21"}}}}`
+	got, err := NpmAudit(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s []string
+	for _, v := range got {
+		s = append(s, v.String())
+	}
+	want := []string{
+		"GHSA-35jh-r3h4-6jhm in lodash@<4.17.21, fixed in lodash@4.17.21",
+		"GHSA-xvch-5gv4-984h in minimist@<=0.2.3, fixed in the version npm audit fix installs",
+		"npm-42 in left@*, with no fixed version",
+	}
+	if strings.Join(s, "|") != strings.Join(want, "|") {
+		t.Errorf("%q", s)
+	}
+	if clean, err := NpmAudit(`{"vulnerabilities":{}}`); err != nil || len(clean) != 0 {
+		t.Errorf("a clean audit: %v %v", clean, err)
+	}
+	for _, bad := range []string{"npm ERR! network", `{"error": {"code": "ENOAUDIT"}}`, `{"vulnerabilities": 3}`} {
+		if _, err := NpmAudit(bad); err == nil {
+			t.Errorf("%q must be an error, never a clean audit", bad)
+		}
+	}
+}
+
+func TestPipAudit(t *testing.T) {
+	two := `{"dependencies":[{"name":"jinja2","version":"2.11.2","vulns":[{"id":"PYSEC-2021-66","fix_versions":["2.11.3","3.0.0"],"aliases":["CVE-2020-28493"]}]},
+ {"name":"requests","version":"2.32.3","vulns":[]},{"name":"old","version":"1.0","vulns":[{"id":"GHSA-aaaa-bbbb-cccc","fix_versions":[]}]}],"fixes":[]}`
+	got, err := PipAudit("Found 2 known vulnerabilities\n" + two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s []string
+	for _, v := range got {
+		s = append(s, v.String())
+	}
+	if strings.Join(s, "|") != "GHSA-aaaa-bbbb-cccc in old@1.0, with no fixed version|PYSEC-2021-66 in jinja2@2.11.2, fixed in jinja2@2.11.3" {
+		t.Errorf("%q", s)
+	}
+	if one, err := PipAudit(`[{"name":"jinja2","version":"2.11.2","vulns":[{"id":"PYSEC-2021-66","fix_versions":["2.11.3"]}]}]`); err != nil || len(one) != 1 {
+		t.Errorf("pip-audit 1's list: %v %v", one, err)
+	}
+	for _, bad := range []string{"ERROR: network", `{"error": 1}`, "[3]"} {
+		if _, err := PipAudit(bad); err == nil {
+			t.Errorf("%q must be an error", bad)
+		}
+	}
+	if !DependencyChanged([]string{"svc/requirements.txt"}) || !DependencyChanged([]string{"poetry.lock"}) {
+		t.Error("Python manifests are dependency changes")
+	}
+}

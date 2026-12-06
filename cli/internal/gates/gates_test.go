@@ -226,10 +226,79 @@ func TestNodeGateCommands(t *testing.T) {
 		{"an unknown runner: the script", Repo{Scripts: set("test"), ScriptBodies: map[string]string{"test": "mocha"}}, "unit", "npm run --silent test [exit]"},
 		{"an unknown runner: no coverage", Repo{Scripts: set("test"), ScriptBodies: map[string]string{"test": "mocha"}}, "coverage", ""},
 		{"the lint script", Repo{Scripts: set("lint")}, "lint", "npm run --silent lint [lint-lines]"},
+		{"no security plugin, no SAST", Repo{Bins: set("eslint")}, "security-scan", ""},
 	} {
 		if got := cmds(tc.repo)[tc.gate]; got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestSecurityAndAudit (M5.5-plan task 8): the SAST command is the repo's ESLint with the security
+// rules when the plugin is installed; each language has its own dependency audit.
+func TestSecurityAndAudit(t *testing.T) {
+	r := Repo{Bins: map[string]bool{"eslint": true}, Deps: map[string]bool{"eslint-plugin-security": true}, Files: map[string]bool{"package-lock.json": true}}
+	sec := Builtin().Defaults(Node, r)[6]
+	cmd := strings.Join(sec.Command, " ")
+	if sec.ID != "security-scan" || sec.Format != FormatESLint || !strings.Contains(cmd, "--rule security/detect-child-process: error") || strings.Contains(cmd, "detect-object-injection") {
+		t.Errorf("node SAST: %+v", sec)
+	}
+	for _, tt := range []struct {
+		lang string
+		repo Repo
+		want string
+	}{
+		{Go, Repo{}, "govulncheck ./... [govulncheck]"},
+		{Node, r, "npm audit --json [npm-audit]"},
+		{Node, Repo{Files: map[string]bool{"yarn.lock": true}}, ""},
+		{"", Repo{}, ""},
+	} {
+		got := ""
+		if a, ok := Builtin().AuditFor(tt.lang, tt.repo); ok {
+			got = strings.Join(a.Command, " ") + " [" + a.Format + "]"
+		}
+		if got != tt.want {
+			t.Errorf("%s audit %q, want %q", tt.lang, got, tt.want)
+		}
+	}
+	if _, err := Builtin().With([]Language{{ID: "x", Audit: []Option{{Command: []string{"a"}, Format: FormatExit}}}}); err == nil {
+		t.Error("an audit's format must be an audit format")
+	}
+	own, err := Builtin().With([]Language{{ID: Node, Audit: []Option{{Command: []string{"pnpm", "audit", "--json"}, Format: FormatNpmAudit}}}})
+	if a, ok := own.AuditFor(Node, Repo{}); err != nil || !ok || a.Command[0] != "pnpm" {
+		t.Errorf("a configured audit replaces the built-in: %+v %v", a, err)
+	}
+}
+
+// TestPythonGateCommands (M5.5-plan task 10): every gate from the worktree's .venv, with ruff's
+// concise lines, mypy's errors as lines, pytest's JUnit and pytest-cov's lcov.
+func TestPythonGateCommands(t *testing.T) {
+	bins := map[string]bool{"ruff": true, "mypy": true, "pytest": true, "coverage": true, "python": true, "pip-audit": true}
+	got := map[string]string{}
+	for _, g := range Builtin().Defaults(Python, Repo{Bins: bins}) {
+		if len(g.Command) > 0 {
+			got[g.ID] = strings.Join(g.Command, " ") + " [" + g.Format + "]"
+		}
+	}
+	for id, want := range map[string]string{
+		"format":        ".venv/bin/ruff format --check --quiet . [exit]",
+		"lint":          ".venv/bin/ruff check --output-format concise --no-fix . [lint-lines]",
+		"build":         ".venv/bin/python -m compileall -q -x (^|/)\\.venv/ . [exit]",
+		"types":         ".venv/bin/mypy --no-error-summary --hide-error-context . [lint-lines]",
+		"unit":          ".venv/bin/pytest -q --junitxml={profile} [junit]",
+		"coverage":      ".venv/bin/pytest -q --cov=. --cov-report=lcov:{profile} [lcov]",
+		"complexity":    ".venv/bin/ruff check --output-format concise --no-fix --select C901,PLR0915 --config lint.mccabe.max-complexity = 15 --config lint.pylint.max-statements = 80 . [lint-lines]",
+		"security-scan": ".venv/bin/ruff check --output-format concise --no-fix --select S . [lint-lines]",
+	} {
+		if got[id] != want {
+			t.Errorf("%s: %q, want %q", id, got[id], want)
+		}
+	}
+	if a, ok := Builtin().AuditFor(Python, Repo{Bins: bins}); !ok || a.Format != FormatPipAudit {
+		t.Errorf("python audit: %+v", a)
+	}
+	if g := Builtin().Defaults(Python, Repo{}); len(g[4].Command) != 0 {
+		t.Errorf("no .venv yet: no commands: %+v", g[4])
 	}
 }
 

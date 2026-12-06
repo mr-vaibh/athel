@@ -1,9 +1,12 @@
 package gates
 
 import (
+	"encoding/json"
+	"errors"
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mr-vaibh/athel/cli/internal/scrub"
@@ -25,7 +28,8 @@ func GosecLines(out string) string {
 
 // manifests are dependency manifests and lockfiles: a change to one is a dependency change,
 // which the vulnerability audit checks (doc 06: "on any dependency change").
-var manifests = []string{"go.mod", "go.sum", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"}
+var manifests = []string{"go.mod", "go.sum", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+	"pyproject.toml", "requirements.txt", "requirements-dev.txt", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock", "setup.py", "setup.cfg"}
 
 // DependencyChanged reports whether a changed path is a dependency manifest.
 func DependencyChanged(changed []string) bool {
@@ -104,4 +108,104 @@ func Vulnerabilities(out string) []Vuln {
 		}
 	}
 	return got
+}
+
+// NpmAudit lists `npm audit --json`'s advisories (M5.5-plan task 8), one per advisory, by its
+// GitHub advisory ID: where it is, and the version npm's fix installs when there is one.
+func NpmAudit(out string) ([]Vuln, error) {
+	start := strings.Index(out, "{")
+	if start < 0 {
+		return nil, errors.New("no npm audit JSON in the output")
+	}
+	var rep struct {
+		Vulnerabilities *map[string]struct {
+			Name         string            `json:"name"`
+			Range        string            `json:"range"`
+			Via          []json.RawMessage `json:"via"`
+			FixAvailable json.RawMessage   `json:"fixAvailable"`
+		} `json:"vulnerabilities"`
+	}
+	if err := json.NewDecoder(strings.NewReader(out[start:])).Decode(&rep); err != nil {
+		return nil, errors.New("unreadable npm audit JSON: " + err.Error())
+	}
+	if rep.Vulnerabilities == nil {
+		return nil, errors.New("not an npm audit report: no vulnerabilities field")
+	}
+	seen := map[string]bool{}
+	var got []Vuln
+	for _, v := range *rep.Vulnerabilities {
+		for _, raw := range v.Via {
+			var adv struct {
+				Source int    `json:"source"`
+				URL    string `json:"url"`
+			}
+			if json.Unmarshal(raw, &adv) != nil { // a name: the advisory is listed under that package
+				continue
+			}
+			id := path.Base(adv.URL)
+			if adv.URL == "" {
+				id = "npm-" + strconv.Itoa(adv.Source)
+			}
+			if !seen[id] {
+				seen[id] = true
+				got = append(got, Vuln{ID: id, FoundIn: v.Name + "@" + v.Range, FixedIn: npmFix(v.FixAvailable)})
+			}
+		}
+	}
+	sort.Slice(got, func(i, j int) bool { return got[i].ID < got[j].ID })
+	return got, nil
+}
+
+// npmFix reads fixAvailable: a package and version, true (npm audit fix finds one), or false.
+func npmFix(raw json.RawMessage) string {
+	var fix struct{ Name, Version string }
+	switch {
+	case json.Unmarshal(raw, &fix) == nil && fix.Version != "":
+		return fix.Name + "@" + fix.Version
+	case string(raw) == "true":
+		return "the version npm audit fix installs"
+	}
+	return ""
+}
+
+// PipAudit lists pip-audit's `--format json` advisories (M5.5-plan task 11), by advisory ID, with
+// the installed version and the first version that fixes it.
+func PipAudit(out string) ([]Vuln, error) {
+	start := strings.IndexAny(out, "{[")
+	if start < 0 {
+		return nil, errors.New("no pip-audit JSON in the output")
+	}
+	type dep struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+		Vulns   []struct {
+			ID          string   `json:"id"`
+			FixVersions []string `json:"fix_versions"`
+		} `json:"vulns"`
+	}
+	var deps []dep
+	text := out[start:]
+	if text[0] == '{' { // pip-audit 2: {"dependencies": [...], "fixes": [...]}
+		var rep struct {
+			Dependencies *[]dep `json:"dependencies"`
+		}
+		if err := json.NewDecoder(strings.NewReader(text)).Decode(&rep); err != nil || rep.Dependencies == nil {
+			return nil, errors.New("unreadable pip-audit JSON: no dependencies")
+		}
+		deps = *rep.Dependencies
+	} else if err := json.NewDecoder(strings.NewReader(text)).Decode(&deps); err != nil {
+		return nil, errors.New("unreadable pip-audit JSON: " + err.Error())
+	}
+	var got []Vuln
+	for _, d := range deps {
+		for _, v := range d.Vulns {
+			fix := ""
+			if len(v.FixVersions) > 0 {
+				fix = d.Name + "@" + v.FixVersions[0]
+			}
+			got = append(got, Vuln{ID: v.ID, FoundIn: d.Name + "@" + d.Version, FixedIn: fix})
+		}
+	}
+	sort.Slice(got, func(i, j int) bool { return got[i].ID < got[j].ID })
+	return got, nil
 }

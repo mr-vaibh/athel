@@ -73,6 +73,9 @@ type gateBaseline struct {
 	Vulns []string `yaml:"vulns,omitempty" json:"vulns,omitempty"`
 	// Complexity is a complexity command's findings on base (ESLint's rules, M5.5 task 7).
 	Complexity string `yaml:"complexity,omitempty" json:"complexity,omitempty"`
+	// Findings are the lint-line findings on base of other gates, by gate (a type checker's
+	// errors, M5.5 task 10).
+	Findings map[string]string `yaml:"findings,omitempty" json:"findings,omitempty"`
 }
 
 type gateFile struct {
@@ -251,9 +254,11 @@ func repoFacts(dir string) gates.Repo {
 			}
 		}
 	}
-	if bins, err := os.ReadDir(filepath.Join(dir, "node_modules", ".bin")); err == nil {
-		for _, b := range bins {
-			r.Bins[b.Name()] = true
+	for _, d := range []string{filepath.Join("node_modules", ".bin"), filepath.Join(".venv", "bin")} {
+		if bins, err := os.ReadDir(filepath.Join(dir, d)); err == nil {
+			for _, b := range bins {
+				r.Bins[b.Name()] = true
+			}
 		}
 	}
 	return r
@@ -484,13 +489,17 @@ func (r *runCtx) judgeOutput(g gateTask, base *gateBaseline, gate gates.Gate, ex
 	case gate.Pass == gates.NewFindings:
 		r.judgeLint(g, base, gate, out, o)
 	case gate.Pass == gates.Complexity:
-		judgeComplexityFindings(g, base, out, o)
+		judgeComplexityFindings(g, base, gate, out, o)
+	case gate.Pass == gates.ExitZero && gate.Format == gates.FormatLintLines:
+		if found := gates.NewLines(base.Findings[gate.ID], out); len(found) > 0 {
+			o.Status, o.Summary, o.Details = gates.Fail, strconv.Itoa(len(found))+" new "+gate.ID+" errors", found
+		}
 	case gate.Pass == gates.Tests && gate.Format != gates.FormatExit:
 		r.judgeTests(g, base, gate, out, profile, o)
 	case gate.Pass == gates.Coverage:
 		r.judgeCoverage(g, base, gate, exit, out, profile, o)
 	case gate.Pass == gates.Security:
-		r.judgeSecurity(g, base, out, o)
+		r.judgeSecurity(g, base, gate, out, o)
 	case exit != 0:
 		o.Status, o.Summary, o.Details = gates.Fail, gate.ID+" exited "+strconv.Itoa(exit), tail(out)
 	}
@@ -600,9 +609,11 @@ func (r *runCtx) gateRefusal(dir string, argv []string) string {
 }
 
 func gateRefusal(pol *policy.Set, dir string, argv []string) string {
-	// govulncheck is the one gate command that may read the network: Go's vulnerability database
-	// (ADR 023 follow-up).
-	return refusal(pol, dir, argv, func(a classify.Action) bool { return a.Tool == "govulncheck" && a.Tier == classify.R1 })
+	// Dependency audits are the gate commands that may read the network: Go's vulnerability
+	// database (ADR 023 follow-up) and the package registries' advisories (owner's M5.5 Q1).
+	return refusal(pol, dir, argv, func(a classify.Action) bool {
+		return a.Tier == classify.R1 && (a.Tool == "govulncheck" || a.Tool == "pip-audit" || installers[a.Tool] && a.Verb == "audit")
+	})
 }
 
 // refusal is why argv may not run in dir, or "": anything forbidden, unknown, or above a local
