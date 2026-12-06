@@ -9,3 +9,5 @@ coverage.*
 /athel
 *.test
 *.prof
+# Parallel working copies (git worktree) kept inside the repo
+/.worktrees/
