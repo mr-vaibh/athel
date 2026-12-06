@@ -165,19 +165,37 @@ func (r *runCtx) gateList(g gateTask) ([]gates.Gate, error) {
 	if err != nil {
 		return nil, err
 	}
-	table, err := gates.Builtin().With(cfg.Languages)
-	if err != nil {
-		return nil, aerr.Wrap(aerr.PolicyConfigInvalid, ".athel/config/gates.yaml", err)
-	}
-	files, err := topFiles(g.dir)
+	table, lang, facts, err := r.languageOf(g)
 	if err != nil {
 		return nil, err
 	}
-	list, err := gates.Override(table.Defaults(table.Detect(files), repoFacts(g.dir)), cfg.Repos[g.task.Repo])
+	list, err := gates.Override(table.Defaults(lang, facts), cfg.Repos[g.task.Repo])
 	if err != nil {
 		return nil, aerr.Wrap(aerr.PolicyConfigInvalid, ".athel/config/gates.yaml", err)
 	}
 	return list, nil
+}
+
+// languageOf is the language table with gates.yaml's languages, the task repo's language, and
+// what the table's conditions look at in its worktree.
+func (r *runCtx) languageOf(g gateTask) (gates.Table, string, gates.Repo, error) {
+	cfg, err := r.readGatesConfig(g.s)
+	if err != nil {
+		return nil, "", gates.Repo{}, err
+	}
+	table, err := gates.Builtin().With(cfg.Languages)
+	if err != nil {
+		return nil, "", gates.Repo{}, aerr.Wrap(aerr.PolicyConfigInvalid, ".athel/config/gates.yaml", err)
+	}
+	files, err := topFiles(g.dir)
+	if err != nil {
+		return nil, "", gates.Repo{}, err
+	}
+	facts := repoFacts(g.dir)
+	for _, f := range files {
+		facts.Files[f] = true
+	}
+	return table, table.Detect(files), facts, nil
 }
 
 func (r *runCtx) readGatesConfig(s *state.Store) (gatesConfig, error) {
@@ -213,7 +231,7 @@ func topFiles(dir string) ([]string, error) {
 // repoFacts is what the language options' conditions look at: package.json's scripts and
 // dependencies, and the executables in node_modules/.bin. A file that cannot be read adds nothing.
 func repoFacts(dir string) gates.Repo {
-	r := gates.Repo{Scripts: map[string]bool{}, Deps: map[string]bool{}, Bins: map[string]bool{}}
+	r := gates.Repo{Scripts: map[string]bool{}, Deps: map[string]bool{}, Bins: map[string]bool{}, Files: map[string]bool{}}
 	if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil { //nolint:gosec // a fixed name in Athel's own worktree, only read
 		var pkg struct {
 			Scripts         map[string]string
@@ -287,6 +305,9 @@ func cmdGateBaseline(r *runCtx, args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := r.installDeps(g); err != nil {
+		return nil, err
+	}
 	list, err := r.gateList(g)
 	if err != nil {
 		return nil, err
@@ -335,6 +356,9 @@ func cmdGateRun(r *runCtx, args []string) (any, error) {
 	}
 	head, err := r.gitOut(g.dir, "rev-parse", "HEAD")
 	if err != nil {
+		return nil, err
+	}
+	if err := r.installDeps(g); err != nil {
 		return nil, err
 	}
 	list, err := r.gateList(g)
@@ -567,6 +591,14 @@ func (r *runCtx) gateRefusal(dir string, argv []string) string {
 }
 
 func gateRefusal(pol *policy.Set, dir string, argv []string) string {
+	// govulncheck is the one gate command that may read the network: Go's vulnerability database
+	// (ADR 023 follow-up).
+	return refusal(pol, dir, argv, func(a classify.Action) bool { return a.Tool == "govulncheck" && a.Tier == classify.R1 })
+}
+
+// refusal is why argv may not run in dir, or "": anything forbidden, unknown, or above a local
+// read or write, unless allowed says so; and any write outside dir.
+func refusal(pol *policy.Set, dir string, argv []string, allowed func(classify.Action) bool) string {
 	words := make([]string, len(argv))
 	for i, a := range argv {
 		words[i] = shellQuote(a)
@@ -578,8 +610,8 @@ func gateRefusal(pol *policy.Set, dir string, argv []string) string {
 	}
 	for _, a := range res.Actions {
 		switch {
-		case a.Tool == "govulncheck" && a.Tier == classify.R1:
-			continue // the one gate command that may read the network: Go's vulnerability database (ADR 023 follow-up)
+		case allowed(a):
+			continue
 		case a.Forbidden != "":
 			return a.Forbidden
 		case a.Uncertain != "":
@@ -604,7 +636,8 @@ func (r *runCtx) gateEnv() []string {
 			env = append(env, k+"="+v)
 		}
 	}
-	return append(env, "CI=true")
+	// Python environments go in the worktree's .venv, which Athel's worktrees ignore (task 6).
+	return append(env, "CI=true", "UV_PROJECT_ENVIRONMENT=.venv", "POETRY_VIRTUALENVS_IN_PROJECT=true", "PIP_DISABLE_PIP_VERSION_CHECK=1")
 }
 
 // runGateCommand runs argv in dir: its exit code, its output with secrets scrubbed, and how

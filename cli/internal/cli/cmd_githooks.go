@@ -62,7 +62,9 @@ func (r *runCtx) installHooks(s *state.Store, cache string) error {
 // (the cache clone's info/exclude, shared by every worktree): such a file is no change, and no
 // agent may delete a file outside its task's paths, so it would otherwise hold the next task's
 // baseline for good (M5 smoke run 1).
-var testArtifacts = []string{"cover.out", "coverage.out", "*.coverprofile", "*.test", "*.prof"}
+var testArtifacts = []string{"cover.out", "coverage.out", "*.coverprofile", "*.test", "*.prof",
+	// the dependencies Athel's install step puts in the worktree, and its marker (M5.5 task 6)
+	"/node_modules/", "/.venv/", "/" + installMarker}
 
 func (r *runCtx) excludeTestArtifacts(cache string) error {
 	common, err := r.gitOut(cache, "rev-parse", "--git-common-dir")

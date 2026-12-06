@@ -68,6 +68,7 @@ const (
 	ConflictMerge          Code = "E-CONFLICT-MERGE"        // M4: merging base into Athel's branch conflicts
 	ConflictForeignPush    Code = "E-CONFLICT-FOREIGN-PUSH" // M4: someone else pushed to Athel's branch
 	ToolGit                Code = "E-TOOL-GIT"              // M4: a git command in Athel's own workspace failed
+	ToolInstall            Code = "E-TOOL-INSTALL"          // M5.5: installing a repo's locked dependencies failed or was refused
 	GateBlastDrift         Code = "E-GATE-BLAST-DRIFT"      // M3: the diff changes what the planned blast radius does not name
 	GateCommitLint         Code = "E-GATE-COMMIT-LINT"      // M4: a commit, branch or PR title git.yaml does not allow
 	GatePRSize             Code = "E-GATE-PR-SIZE"          // M4: a PR over git.yaml's per-PR line limit (FR-GIT-009)

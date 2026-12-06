@@ -14,8 +14,9 @@ import (
 
 // Languages with default gates.
 const (
-	Go   = "go"
-	Node = "node"
+	Go     = "go"
+	Node   = "node"
+	Python = "python"
 )
 
 // Stages: cheap gates run first, so the expensive ones never run on broken code (doc 06).

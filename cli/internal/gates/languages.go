@@ -33,6 +33,7 @@ type When struct {
 	Script string `yaml:"script,omitempty" json:"script,omitempty"` // a package.json script
 	Dep    string `yaml:"dep,omitempty" json:"dep,omitempty"`       // a dependency or dev dependency
 	Bin    string `yaml:"bin,omitempty" json:"bin,omitempty"`       // an executable in node_modules/.bin
+	File   string `yaml:"file,omitempty" json:"file,omitempty"`     // a top-level file, such as a lockfile
 }
 
 // Option is one way to run a gate in a language. A gate's options are tried in order; the first
@@ -48,18 +49,29 @@ type Option struct {
 // stages and waiver rules are doc 06's and stay out of the table, so a language can only say how
 // to measure, never how strictly.
 type Language struct {
-	ID     string              `yaml:"id" json:"id"`
-	Detect []string            `yaml:"detect" json:"detect"` // top-level files, any of which marks the language
-	Gates  map[string][]Option `yaml:"gates" json:"gates"`
+	ID      string              `yaml:"id" json:"id"`
+	Detect  []string            `yaml:"detect" json:"detect"` // top-level files, any of which marks the language
+	Gates   map[string][]Option `yaml:"gates" json:"gates"`
+	Install []Install           `yaml:"install,omitempty" json:"install,omitempty"`
+}
+
+// Install is how a fresh worktree gets the repo's dependencies, so its own tools can run: the
+// first entry whose condition holds (usually a lockfile) gives the steps, run in order. Only the
+// lockfile's exact versions are installed and install scripts do not run (M5.5-plan G7, owner's
+// Q1); the commands still pass the policy check.
+type Install struct {
+	When  When       `yaml:"when" json:"when"`
+	Steps [][]string `yaml:"steps" json:"steps"`
 }
 
 // Repo is what the options' conditions look at in a worktree.
 type Repo struct {
-	Scripts, Deps, Bins map[string]bool
+	Scripts, Deps, Bins, Files map[string]bool
 }
 
 func (w When) holds(r Repo) bool {
-	return (w.Script == "" || r.Scripts[w.Script]) && (w.Dep == "" || r.Deps[w.Dep]) && (w.Bin == "" || r.Bins[w.Bin])
+	return (w.Script == "" || r.Scripts[w.Script]) && (w.Dep == "" || r.Deps[w.Dep]) && (w.Bin == "" || r.Bins[w.Bin]) &&
+		(w.File == "" || r.Files[w.File])
 }
 
 // Table is the languages Athel knows, tried in order by Detect.
@@ -81,7 +93,12 @@ func Builtin() Table {
 		"mutation":      {{Format: FormatExit, builtin: true}},
 		"performance":   {{Format: FormatExit, builtin: true}},
 	}}
-	node := Language{ID: Node, Detect: []string{"package.json"}, Gates: map[string][]Option{}}
+	node := Language{ID: Node, Detect: []string{"package.json"}, Gates: map[string][]Option{}, Install: []Install{
+		{When: When{File: "package-lock.json"}, Steps: [][]string{{"npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"}}},
+		{When: When{File: "npm-shrinkwrap.json"}, Steps: [][]string{{"npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"}}},
+		{When: When{File: "pnpm-lock.yaml"}, Steps: [][]string{{"pnpm", "install", "--frozen-lockfile", "--ignore-scripts"}}},
+		{When: When{File: "yarn.lock"}, Steps: [][]string{{"yarn", "install", "--frozen-lockfile", "--ignore-scripts"}}},
+	}}
 	for gate, script := range map[string]string{"format": "format:check", "lint": "lint", "build": "build", "types": "typecheck", "unit": "test"} {
 		format := FormatExit
 		if gate == "lint" {
@@ -89,7 +106,43 @@ func Builtin() Table {
 		}
 		node.Gates[gate] = []Option{{Command: []string{"npm", "run", "--silent", script}, Format: format, When: When{Script: script}}}
 	}
-	return Table{golang, node}
+	venv := func(req string) Install {
+		return Install{When: When{File: req}, Steps: [][]string{{"python3", "-m", "venv", ".venv"}, {".venv/bin/pip", "install", "--no-input", "-r", req}}}
+	}
+	python := Language{ID: Python, Detect: []string{"pyproject.toml", "setup.py", "requirements.txt"}, Gates: map[string][]Option{}, Install: []Install{
+		// uv and Poetry put the environment in the worktree's .venv (UV_PROJECT_ENVIRONMENT and
+		// POETRY_VIRTUALENVS_IN_PROJECT, set by the CLI).
+		{When: When{File: "uv.lock"}, Steps: [][]string{{"uv", "sync", "--frozen"}}},
+		{When: When{File: "poetry.lock"}, Steps: [][]string{{"poetry", "install", "--no-root", "--sync", "--no-interaction"}}},
+		venv("requirements-dev.txt"), venv("requirements.txt"),
+	}}
+	return Table{golang, node, python}
+}
+
+// InstallFor is the install steps for a repo in lang, or none: a language with no install, or a
+// repo with none of its lockfiles.
+func (t Table) InstallFor(lang string, repo Repo) [][]string {
+	in, _ := t.install(lang, repo)
+	return in.Steps
+}
+
+// install is the install entry a repo in lang uses; ok is false when there is none.
+func (t Table) install(lang string, repo Repo) (Install, bool) {
+	if i := slices.IndexFunc(t, func(l Language) bool { return l.ID == lang }); i >= 0 {
+		for _, in := range t[i].Install {
+			if in.When.holds(repo) {
+				return in, true
+			}
+		}
+	}
+	return Install{}, false
+}
+
+// InstallKey names an install: its lockfile and steps. When the key is unchanged, the
+// dependencies already in the worktree are the ones the lockfile pins.
+func (t Table) InstallKey(lang string, repo Repo) (file string, steps [][]string, ok bool) {
+	in, ok := t.install(lang, repo)
+	return in.When.File, in.Steps, ok
 }
 
 // Detect is a repo's language from its top-level files: the first language in the table with
@@ -139,7 +192,10 @@ func (t Table) With(extra []Language) (Table, error) {
 			out = append(Table{l}, out...)
 			continue
 		}
-		merged := Language{ID: l.ID, Detect: out[i].Detect, Gates: map[string][]Option{}}
+		merged := Language{ID: l.ID, Detect: out[i].Detect, Gates: map[string][]Option{}, Install: out[i].Install}
+		if l.Install != nil {
+			merged.Install = l.Install
+		}
 		for g, o := range out[i].Gates {
 			merged.Gates[g] = o
 		}
@@ -155,6 +211,11 @@ func (t Table) With(extra []Language) (Table, error) {
 }
 
 func checkLanguage(l Language) error {
+	for _, in := range l.Install {
+		if len(in.Steps) == 0 || slices.ContainsFunc(in.Steps, func(s []string) bool { return len(s) == 0 }) {
+			return fmt.Errorf("language %s: an install entry needs steps, each a command", l.ID)
+		}
+	}
 	for id, opts := range l.Gates {
 		i := slices.IndexFunc(defaultGates, func(g Gate) bool { return g.ID == id })
 		if i < 0 || defaultGates[i].Builtin {
