@@ -417,6 +417,7 @@ func TestPythonTools(t *testing.T) {
 		{"ruff check --output-format concise .", W0, false, "", "check"},
 		{".venv/bin/mypy src", W0, false, "", ""},
 		{"python3 -m venv .venv", W0, false, "", ""},
+		{".venv/bin/python -m compileall -q .", W0, false, "", "compileall"},
 		{"python3 app.py", W0, false, "", ""},
 		{"uv run --offline pytest", W0, false, "", "test"},
 		{"uv run pytest", W0, true, "", "test"},

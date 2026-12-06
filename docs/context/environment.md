@@ -18,6 +18,14 @@ There is no project-local toolchain and no environment script: plain `go`, `gh` 
 | Claude Code | 2.1.311 | pre-installed | For live plugin checks (`claude --plugin-dir ./plugin`) |
 | PostgreSQL | 17.9 | `brew install postgresql@17` (already present) | M4 migration gate (owner approved 2026-11-14, Q2). Tests start a throwaway server with `initdb` and `pg_ctl` in a temp folder, never the system one |
 | govulncheck | 1.9.0 | `go install golang.org/x/vuln/cmd/govulncheck@v1.9.0` | M4 dependency audit (owner approved 2026-11-14, Q3). It may reach only `vuln.go.dev`, Go's official vulnerability database |
+| Node.js and npm | 26.8.1, npm 11.19.0 | pre-installed (Homebrew) | M5.5: the fixture's TypeScript services; Node 26 runs `.ts` tests natively. CI pins Node 26 (`actions/setup-node`) |
+| Python | 3.12.12 | pre-installed (Homebrew) | M5.5: the fixture's Python service (`loyalty`); CI pins 3.12 (`actions/setup-python`) |
+
+The M5.5 scenario (`tests/scenarios/m55-gates`) and the TypeScript and Python gates install the
+fixture's locked dev dependencies from the npm registry and PyPI (owner approved 2026-12-06,
+M5.5-plan Q1). The lockfiles are `package-lock.json` and pinned `requirements-dev.txt` in
+`tests/fixtures/shop/testdata/repos/{payments,notifications,loyalty}`; regenerate them with
+`npm install --save-exact --ignore-scripts` or a venv and `pip freeze`, never by hand.
 
 Homebrew verifies each bottle's SHA-256 against the formula before installing.
 
@@ -45,6 +53,7 @@ local one too (`brew upgrade golangci-lint`), or lint results can differ between
 brew install go golangci-lint gh        # Go latest stable; golangci-lint v2 (match CI's pin)
 brew install postgresql@17              # M4 migration gate (tests only)
 go install golang.org/x/vuln/cmd/govulncheck@v1.9.0   # M4 dependency audit
+brew install node python@3.12           # M5.5 TypeScript and Python gates (Node 26, Python 3.12)
 gh auth login && gh auth setup-git     # an account with write access to mr-vaibh/athel
 git clone https://github.com/mr-vaibh/athel.git && cd athel
 git config user.name "mr-vaibh" && git config user.email "shuklavaibhav336@gmail.com"

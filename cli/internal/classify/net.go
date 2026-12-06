@@ -159,9 +159,13 @@ var (
 	pipenvRule = pkgRule{read: []string{"--version", "graph", "--venv"}, fetch: []string{"install", "sync", "update", "lock", "uninstall"}}
 )
 
-// pythonModules are the tools `python -m` may run, by module name; venv is the standard
-// library's and only writes the environment folder.
-var pythonModules = map[string]string{"pip": "pip", "pytest": "pytest", "mypy": "mypy", "ruff": "ruff", "coverage": "coverage", "pip_audit": "pip-audit", "venv": "venv"}
+// pythonModules are the tools `python -m` may run, by module name.
+var pythonModules = map[string]string{"pip": "pip", "pytest": "pytest", "mypy": "mypy", "ruff": "ruff", "coverage": "coverage", "pip_audit": "pip-audit",
+	"venv": "venv", "compileall": "compileall"}
+
+// localModules are standard-library modules that only write in the folder they run in: an
+// environment (venv) or byte-compiled files (compileall, the Python build gate).
+var localModules = map[string]bool{"venv": true, "compileall": true}
 
 var pkgRules = map[string]pkgRule{
 	"npm": nodePM, "pnpm": nodePMbare, "yarn": nodePMbare, "bun": nodePM,
@@ -266,8 +270,8 @@ func pythonModule(name string, cmd shellparse.Command, cwd string) (Action, bool
 		switch {
 		case !module.Known || !known:
 			return Action{Tool: name, Tier: W0, Text: text(cmd), Uncertain: UnknownCommand}, true
-		case tool == "venv":
-			return Action{Tool: name, Verb: "venv", Tier: W0, Text: text(cmd)}, true
+		case localModules[tool]:
+			return Action{Tool: name, Verb: tool, Tier: W0, Text: text(cmd)}, true
 		}
 		inner := shellparse.Command{Args: append([]shellparse.Word{{Value: tool, Known: true}}, cmd.Args[i+2:]...)}
 		a, _ := packageCommand(tool, inner, cwd)
