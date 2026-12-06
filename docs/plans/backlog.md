@@ -37,3 +37,4 @@
 | 2026-12-06 | **Semgrep as the Node SAST tool** for repos without `eslint-plugin-security`. | Owner chose the repo's ESLint plugin for M5.5 (M5.5-plan Q2) | Later |
 | 2026-12-06 | **Mutation testing for Node at HIGH risk** (Stryker). | Needs a new dev tool per repo; M5.5 leaves Node mutation unavailable at HIGH risk (human waiver) | Later |
 | 2026-12-06 | **More languages: Java/Kotlin, Ruby, C#, Rust, PHP.** After M5.5 task 3 each is a `languages:` entry in gates.yaml plus, at most, one output reader. | Owner: priority is Go, TypeScript and Python; "rest of the languages we'll do them" | After M5.5, in the order the owner names |
+| 2026-12-06 | **Flaky re-run for Node and Python runners.** Re-run a regressed test on a base checkout, which needs that checkout installed too (ADR 046). | M5.5 task 7 keeps the strict side: a regressed test counts | Later |

@@ -114,7 +114,8 @@
                       "gosec",
                       "junit",
                       "jest-json",
-                      "lcov"
+                      "lcov",
+                      "eslint-json"
                     ]
                   },
                   "when": {
@@ -134,6 +135,10 @@
                         "minLength": 1
                       },
                       "file": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "contains": {
                         "type": "string",
                         "minLength": 1
                       }

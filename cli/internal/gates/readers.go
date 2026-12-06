@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -171,4 +172,40 @@ func relTo(root, p string) string {
 		return rel
 	}
 	return strings.TrimPrefix(p, "./")
+}
+
+// ESLintLines turns `eslint --format json` into one finding per line, `path:line:col: rule
+// message`, the shape NewLines compares with the baseline (ADR 043's lint-lines). With rules
+// named, only their findings are kept (the complexity gate's).
+func ESLintLines(out, root string, rules ...string) ([]string, error) {
+	start := strings.Index(out, "[")
+	if start < 0 {
+		return nil, errors.New("no ESLint JSON report in the output")
+	}
+	var files []struct {
+		FilePath string `json:"filePath"`
+		Messages []struct {
+			RuleID  string `json:"ruleId"`
+			Line    int    `json:"line"`
+			Column  int    `json:"column"`
+			Message string `json:"message"`
+		} `json:"messages"`
+	}
+	if err := json.NewDecoder(strings.NewReader(out[start:])).Decode(&files); err != nil {
+		return nil, errors.New("unreadable ESLint JSON report: " + err.Error())
+	}
+	var lines []string
+	for _, f := range files {
+		for _, m := range f.Messages {
+			if len(rules) > 0 && !slices.Contains(rules, m.RuleID) {
+				continue
+			}
+			rule := m.RuleID
+			if rule == "" {
+				rule = "parse" // a file ESLint could not parse
+			}
+			lines = append(lines, relTo(root, f.FilePath)+":"+strconv.Itoa(m.Line)+":"+strconv.Itoa(m.Column)+": "+rule+" "+m.Message)
+		}
+	}
+	return lines, nil
 }

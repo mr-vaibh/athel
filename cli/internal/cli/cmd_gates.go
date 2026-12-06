@@ -71,6 +71,8 @@ type gateBaseline struct {
 	Security string `yaml:"security" json:"security"`
 	// Vulns is govulncheck's findings on base, by ID; nil when the audit did not run there.
 	Vulns []string `yaml:"vulns,omitempty" json:"vulns,omitempty"`
+	// Complexity is a complexity command's findings on base (ESLint's rules, M5.5 task 7).
+	Complexity string `yaml:"complexity,omitempty" json:"complexity,omitempty"`
 }
 
 type gateFile struct {
@@ -231,7 +233,7 @@ func topFiles(dir string) ([]string, error) {
 // repoFacts is what the language options' conditions look at: package.json's scripts and
 // dependencies, and the executables in node_modules/.bin. A file that cannot be read adds nothing.
 func repoFacts(dir string) gates.Repo {
-	r := gates.Repo{Scripts: map[string]bool{}, Deps: map[string]bool{}, Bins: map[string]bool{}, Files: map[string]bool{}}
+	r := gates.Repo{Scripts: map[string]bool{}, Deps: map[string]bool{}, Bins: map[string]bool{}, Files: map[string]bool{}, ScriptBodies: map[string]string{}}
 	if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil { //nolint:gosec // a fixed name in Athel's own worktree, only read
 		var pkg struct {
 			Scripts         map[string]string
@@ -239,8 +241,8 @@ func repoFacts(dir string) gates.Repo {
 			DevDependencies map[string]string `json:"devDependencies"`
 		}
 		if json.Unmarshal(b, &pkg) == nil {
-			for name := range pkg.Scripts {
-				r.Scripts[name] = true
+			for name, body := range pkg.Scripts {
+				r.Scripts[name], r.ScriptBodies[name] = true, body
 			}
 			for _, deps := range []map[string]string{pkg.Dependencies, pkg.DevDependencies} {
 				for name := range deps {
@@ -480,7 +482,9 @@ func (r *runCtx) judgeOutput(g gateTask, base *gateBaseline, gate gates.Gate, ex
 	case gate.Pass == gates.NoOutput && (exit != 0 || strings.TrimSpace(out) != ""):
 		o.Status, o.Summary, o.Details = gates.Fail, "the formatter wants to change files", tail(out)
 	case gate.Pass == gates.NewFindings:
-		r.judgeLint(g, base, out, o)
+		r.judgeLint(g, base, gate, out, o)
+	case gate.Pass == gates.Complexity:
+		judgeComplexityFindings(g, base, out, o)
 	case gate.Pass == gates.Tests && gate.Format != gates.FormatExit:
 		r.judgeTests(g, base, gate, out, profile, o)
 	case gate.Pass == gates.Coverage:
@@ -492,7 +496,12 @@ func (r *runCtx) judgeOutput(g gateTask, base *gateBaseline, gate gates.Gate, ex
 	}
 }
 
-func (r *runCtx) judgeLint(g gateTask, base *gateBaseline, out string, o *gateOutcome) {
+func (r *runCtx) judgeLint(g gateTask, base *gateBaseline, gate gates.Gate, out string, o *gateOutcome) {
+	out, rerr := lintLines(gate.Format, g.dir, out)
+	if rerr != nil {
+		o.Status, o.Summary, o.Details = gates.Fail, rerr.Error(), tail(out)
+		return
+	}
 	added, err := r.gitOut(g.dir, "diff", "-U0", "--no-color", "--no-ext-diff", base.Head)
 	var plus []string
 	for _, l := range strings.Split(added, "\n") {
@@ -643,9 +652,9 @@ func (r *runCtx) gateEnv() []string {
 // runGateCommand runs argv in dir: its exit code, its output with secrets scrubbed, and how
 // long it took. err means the command could not run at all (tool missing, timeout).
 func (r *runCtx) runGateCommand(dir string, argv []string) (int, string, time.Duration, error) {
-	path := lookPath(r.env.Getenv("PATH"), argv[0])
+	path := toolPath(r.env.Getenv("PATH"), dir, argv[0])
 	if path == "" {
-		return 0, "", 0, errors.New(argv[0] + " is not installed (not on PATH)")
+		return 0, "", 0, errors.New(argv[0] + " is not installed (not on PATH, nor in the worktree)")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gateTimeout)
 	defer cancel()
@@ -670,6 +679,19 @@ func (r *runCtx) runGateCommand(dir string, argv []string) (int, string, time.Du
 }
 
 // lookPath finds name on a PATH value.
+// toolPath finds a command: a path such as node_modules/.bin/eslint in the worktree (the
+// classifier trusts only those folders, ADR 042), any other name on PATH.
+func toolPath(pathEnv, dir, name string) string {
+	if !strings.Contains(name, "/") {
+		return lookPath(pathEnv, name)
+	}
+	p := filepath.Join(dir, name)
+	if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		return p
+	}
+	return ""
+}
+
 func lookPath(pathEnv, name string) string {
 	for _, dir := range filepath.SplitList(pathEnv) {
 		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && !info.IsDir() { //nolint:gosec // the developer's own PATH, searched for a tool name Athel fixed

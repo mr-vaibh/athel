@@ -24,7 +24,9 @@ import (
 // the worktree, so the profile never lands in a commit. done removes it.
 func withProfile(argv []string) ([]string, string, func()) {
 	out := append([]string{}, argv...)
-	if !strings.Contains(strings.Join(argv, " "), gates.ProfilePlaceholder) {
+	joined := strings.Join(argv, " ")
+	byDir := strings.Contains(joined, gates.ProfileDirPlaceholder)
+	if !byDir && !strings.Contains(joined, gates.ProfilePlaceholder) {
 		return out, "", func() {}
 	}
 	dir, err := os.MkdirTemp("", "athel-cover-")
@@ -32,8 +34,11 @@ func withProfile(argv []string) ([]string, string, func()) {
 		return out, "", func() {}
 	}
 	profile := filepath.Join(dir, "cover.out")
+	if byDir {
+		profile = filepath.Join(dir, "lcov.info") // the name Jest and Vitest give their lcov report
+	}
 	for i, a := range out {
-		out[i] = strings.ReplaceAll(a, gates.ProfilePlaceholder, profile)
+		out[i] = strings.ReplaceAll(strings.ReplaceAll(a, gates.ProfileDirPlaceholder, dir), gates.ProfilePlaceholder, profile)
 	}
 	return out, profile, func() { _ = os.RemoveAll(dir) } // a throwaway folder
 }
@@ -43,7 +48,10 @@ func (b *gateBaseline) record(gate gates.Gate, g gateTask, exit int, out, profil
 	b.Exits[gate.ID] = exit
 	switch gate.Pass {
 	case gates.NewFindings:
-		b.Lint = out
+		b.Lint, _ = lintLines(gate.Format, g.dir, out) // unreadable on base: every finding counts later
+	case gates.Complexity:
+		lines, _ := gates.ESLintLines(out, realDir(g.dir), complexityRules...)
+		b.Complexity = strings.Join(lines, "\n")
 	case gates.Tests:
 		if gate.Format != gates.FormatExit {
 			b.Tests, _ = readTests(gate.Format, g.dir, out, profile) // unreadable on base: every failure counts later
@@ -67,6 +75,31 @@ func readProfile(dir, file, format string) (gates.Profile, error) {
 		return gates.ParseLCOV(string(text), realDir(dir))
 	}
 	return gates.ParseProfile(string(text), goModule(dir))
+}
+
+// complexityRules are the ESLint core rules for doc 06's complexity limits.
+var complexityRules = []string{"complexity", "max-lines-per-function"}
+
+// lintLines is a lint command's findings as `path:line: message` lines, whatever its format.
+func lintLines(format, dir, out string) (string, error) {
+	if format != gates.FormatESLint {
+		return out, nil
+	}
+	lines, err := gates.ESLintLines(out, realDir(dir))
+	return strings.Join(lines, "\n"), err
+}
+
+// judgeComplexityFindings: no function newly over doc 06's limits, by the complexity command's
+// findings against the baseline's (a repo with no Go analysis, M5.5 task 7).
+func judgeComplexityFindings(g gateTask, base *gateBaseline, out string, o *gateOutcome) {
+	lines, err := gates.ESLintLines(out, realDir(g.dir), complexityRules...)
+	if err != nil {
+		o.Status, o.Summary, o.Details = gates.Fail, err.Error(), tail(out)
+		return
+	}
+	if found := gates.NewLines(base.Complexity, strings.Join(lines, "\n")); len(found) > 0 {
+		o.Status, o.Summary, o.Details = gates.Fail, "functions newly over doc 06's complexity limits (15, 80 lines)", found
+	}
 }
 
 // readTests reads a unit gate's per-test results in its format: from the report file the

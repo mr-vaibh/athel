@@ -3,6 +3,7 @@ package gates
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Output formats: how Athel reads what a gate command prints or writes (M5.5-plan task 3).
@@ -16,13 +17,15 @@ const (
 	FormatJUnit     = "junit"        // a JUnit XML report: per-test results
 	FormatJestJSON  = "jest-json"    // Jest's --json report: per-test results
 	FormatLCOV      = "lcov"         // an lcov tracefile: line coverage
+	FormatESLint    = "eslint-json"  // `eslint --format json`: findings, compared as lint lines
 )
 
 // formatsFor are the formats each pass criterion can judge.
 var formatsFor = map[string][]string{
 	NoOutput:    {FormatExit},
 	ExitZero:    {FormatExit},
-	NewFindings: {FormatLintLines},
+	NewFindings: {FormatLintLines, FormatESLint},
+	Complexity:  {FormatESLint},
 	Tests:       {FormatGoTest, FormatJUnit, FormatJestJSON, FormatExit},
 	Coverage:    {FormatGoCover, FormatLCOV},
 	Security:    {FormatGosec},
@@ -34,6 +37,8 @@ type When struct {
 	Dep    string `yaml:"dep,omitempty" json:"dep,omitempty"`       // a dependency or dev dependency
 	Bin    string `yaml:"bin,omitempty" json:"bin,omitempty"`       // an executable in node_modules/.bin
 	File   string `yaml:"file,omitempty" json:"file,omitempty"`     // a top-level file, such as a lockfile
+	// Contains narrows Script to a script whose body holds this text (`node --test`).
+	Contains string `yaml:"contains,omitempty" json:"contains,omitempty"`
 }
 
 // Option is one way to run a gate in a language. A gate's options are tried in order; the first
@@ -67,11 +72,12 @@ type Install struct {
 // Repo is what the options' conditions look at in a worktree.
 type Repo struct {
 	Scripts, Deps, Bins, Files map[string]bool
+	ScriptBodies               map[string]string
 }
 
 func (w When) holds(r Repo) bool {
 	return (w.Script == "" || r.Scripts[w.Script]) && (w.Dep == "" || r.Deps[w.Dep]) && (w.Bin == "" || r.Bins[w.Bin]) &&
-		(w.File == "" || r.Files[w.File])
+		(w.File == "" || r.Files[w.File]) && (w.Contains == "" || strings.Contains(r.ScriptBodies[w.Script], w.Contains))
 }
 
 // Table is the languages Athel knows, tried in order by Detect.
@@ -99,13 +105,7 @@ func Builtin() Table {
 		{When: When{File: "pnpm-lock.yaml"}, Steps: [][]string{{"pnpm", "install", "--frozen-lockfile", "--ignore-scripts"}}},
 		{When: When{File: "yarn.lock"}, Steps: [][]string{{"yarn", "install", "--frozen-lockfile", "--ignore-scripts"}}},
 	}}
-	for gate, script := range map[string]string{"format": "format:check", "lint": "lint", "build": "build", "types": "typecheck", "unit": "test"} {
-		format := FormatExit
-		if gate == "lint" {
-			format = FormatLintLines
-		}
-		node.Gates[gate] = []Option{{Command: []string{"npm", "run", "--silent", script}, Format: format, When: When{Script: script}}}
-	}
+	node.Gates = nodeGates()
 	venv := func(req string) Install {
 		return Install{When: When{File: req}, Steps: [][]string{{"python3", "-m", "venv", ".venv"}, {".venv/bin/pip", "install", "--no-input", "-r", req}}}
 	}
@@ -117,6 +117,39 @@ func Builtin() Table {
 		venv("requirements-dev.txt"), venv("requirements.txt"),
 	}}
 	return Table{golang, node, python}
+}
+
+// nodeGates are a Node repo's gates (M5.5-plan task 7): the repo's own tools from
+// node_modules/.bin with fixed report formats first, its package.json scripts (judged by exit
+// code) after. Doc 06's complexity limits (15, 80 lines) are ESLint core rules, so no plugin is
+// needed; inline disables are ignored there so they cannot hide a breach.
+func nodeGates() map[string][]Option {
+	bin := func(tool string, args ...string) []string {
+		return append([]string{"node_modules/.bin/" + tool}, args...)
+	}
+	script := func(name, format string) Option {
+		return Option{Command: []string{"npm", "run", "--silent", name}, Format: format, When: When{Script: name}}
+	}
+	nodeTest := When{Script: "test", Contains: "node --test"}
+	tsc := Option{Command: bin("tsc", "--noEmit", "-p", "."), Format: FormatExit, When: When{Bin: "tsc", File: "tsconfig.json"}}
+	return map[string][]Option{
+		"format": {{Command: bin("prettier", "--list-different", "."), Format: FormatExit, When: When{Bin: "prettier"}}, script("format:check", FormatExit)},
+		"lint":   {{Command: bin("eslint", "--format", "json", "."), Format: FormatESLint, When: When{Bin: "eslint"}}, script("lint", FormatLintLines)},
+		"build":  {script("build", FormatExit), tsc},
+		"types":  {script("typecheck", FormatExit), tsc},
+		"unit": {
+			{Command: bin("jest", "--ci", "--json", "--outputFile="+ProfilePlaceholder), Format: FormatJestJSON, When: When{Bin: "jest"}},
+			{Command: bin("vitest", "run", "--reporter=junit", "--outputFile="+ProfilePlaceholder), Format: FormatJUnit, When: When{Bin: "vitest"}},
+			{Command: []string{"node", "--test", "--test-reporter=junit", "--test-reporter-destination=" + ProfilePlaceholder}, Format: FormatJUnit, When: nodeTest},
+			script("test", FormatExit),
+		},
+		"coverage": {
+			{Command: bin("jest", "--ci", "--coverage", "--coverageReporters=lcovonly", "--coverageDirectory="+ProfileDirPlaceholder), Format: FormatLCOV, When: When{Bin: "jest"}},
+			{Command: bin("vitest", "run", "--coverage.enabled", "--coverage.reporter=lcovonly", "--coverage.reportsDirectory="+ProfileDirPlaceholder), Format: FormatLCOV, When: When{Bin: "vitest", Dep: "@vitest/coverage-v8"}},
+			{Command: []string{"node", "--test", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=" + ProfilePlaceholder}, Format: FormatLCOV, When: nodeTest},
+		},
+		"complexity": {{Command: bin("eslint", "--format", "json", "--no-inline-config", "--rule", "complexity: [error, 15]", "--rule", "max-lines-per-function: [error, 80]", "."), Format: FormatESLint, When: When{Bin: "eslint"}}},
+	}
 }
 
 // InstallFor is the install steps for a repo in lang, or none: a language with no install, or a
