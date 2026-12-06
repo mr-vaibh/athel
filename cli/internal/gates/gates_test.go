@@ -14,7 +14,7 @@ func ids(gs []Gate) string {
 }
 
 func TestDefaults(t *testing.T) {
-	g := Defaults(Go, nil)
+	g := Builtin().Defaults(Go, Repo{})
 	if ids(g) != "format,lint,build,types,unit,ac-tests,security-scan,contract,coverage,complexity,mutation,performance,migration,review" {
 		t.Fatalf("go gates in doc 06 order: %s", ids(g))
 	}
@@ -32,7 +32,7 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestNodeAndUnknownDefaults(t *testing.T) {
-	node := Defaults(Node, map[string]bool{"lint": true, "test": true})
+	node := Builtin().Defaults(Node, Repo{Scripts: map[string]bool{"lint": true, "test": true}})
 	for _, gate := range node {
 		has := len(gate.Command) > 0
 		if want := gate.ID == "lint" || gate.ID == "unit"; has != want || gate.Available() != (want || gate.Builtin) {
@@ -42,7 +42,7 @@ func TestNodeAndUnknownDefaults(t *testing.T) {
 	if node[4].Command[2] != "--silent" || node[4].Command[3] != "test" {
 		t.Errorf("node unit = %v", node[4].Command)
 	}
-	for _, gate := range Defaults("", nil) {
+	for _, gate := range Builtin().Defaults("", Repo{}) {
 		if gate.Available() != (gate.ID == "ac-tests" || gate.ID == "contract" || gate.ID == "migration" || gate.ID == "review") {
 			t.Errorf("an unknown language has no default commands: %+v", gate)
 		}
@@ -51,9 +51,74 @@ func TestNodeAndUnknownDefaults(t *testing.T) {
 
 func TestDetect(t *testing.T) {
 	for files, want := range map[string]string{"go.mod,main.go": Go, "package.json": Node, "README.md": "", "go.mod,package.json": Go} {
-		if got := Detect(strings.Split(files, ",")); got != want {
+		if got := Builtin().Detect(strings.Split(files, ",")); got != want {
 			t.Errorf("%s: %q, want %q", files, got, want)
 		}
+	}
+}
+
+// TestLanguageTable (M5.5-plan task 3): moving Go's commands into the table changes nothing, and
+// each option says how its output is read.
+func TestLanguageTable(t *testing.T) {
+	formats := map[string]string{}
+	for _, g := range Builtin().Defaults(Go, Repo{}) {
+		formats[g.ID] = g.Format
+	}
+	want := map[string]string{"format": FormatExit, "lint": FormatLintLines, "build": FormatExit, "types": FormatExit, "unit": FormatGoTest,
+		"coverage": FormatGoCover, "security-scan": FormatGosec, "complexity": FormatExit, "mutation": FormatExit, "performance": FormatExit,
+		"ac-tests": "", "contract": "", "migration": "", "review": ""}
+	for id, f := range want {
+		if formats[id] != f {
+			t.Errorf("go %s format %q, want %q", id, formats[id], f)
+		}
+	}
+	node := Builtin().Defaults(Node, Repo{Scripts: map[string]bool{"lint": true, "test": true}})
+	if node[1].Format != FormatLintLines || node[4].Format != FormatExit {
+		t.Errorf("node lint and unit formats: %+v %+v", node[1], node[4])
+	}
+}
+
+// TestLanguageOverride: gates.yaml's languages add a language (tried first) or replace a known
+// language's options gate by gate; they can name only a command and a format the gate can judge.
+func TestLanguageOverride(t *testing.T) {
+	py := Language{ID: "python", Detect: []string{"pyproject.toml"}, Gates: map[string][]Option{
+		"unit": {{Command: []string{"pytest"}, Format: FormatExit}},
+		"lint": {{Command: []string{"ruff", "check"}, Format: FormatLintLines, When: When{Bin: "ruff"}}, {Command: []string{"flake8"}, Format: FormatLintLines}},
+	}}
+	goFormat := Language{ID: Go, Gates: map[string][]Option{"format": {{Command: []string{"gofumpt", "-l", "."}, Format: FormatExit}}}}
+	table, err := Builtin().With([]Language{py, goFormat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := table.Detect([]string{"pyproject.toml", "package.json"}); got != "python" {
+		t.Errorf("a configured language is tried first: %q", got)
+	}
+	g := table.Defaults("python", Repo{})
+	if g[4].Command[0] != "pytest" || g[1].Command[0] != "flake8" || len(g[0].Command) != 0 {
+		t.Errorf("python options, the first whose condition holds: %+v", g[:5])
+	}
+	if g := table.Defaults("python", Repo{Bins: map[string]bool{"ruff": true}}); g[1].Command[0] != "ruff" {
+		t.Errorf("ruff when installed: %+v", g[1])
+	}
+	gg := table.Defaults(Go, Repo{})
+	if gg[0].Command[0] != "gofumpt" || gg[4].Format != FormatGoTest || table.Detect([]string{"go.mod"}) != Go {
+		t.Errorf("only the named gate of a known language changes: %+v %+v", gg[0], gg[4])
+	}
+	if g := table.Defaults(Node, Repo{Scripts: map[string]bool{"test": true}, Deps: map[string]bool{"jest": true}}); g[4].Command[3] != "test" {
+		t.Errorf("node unchanged: %+v", g[4])
+	}
+	for _, bad := range []Language{
+		{ID: "x", Gates: map[string][]Option{"review": {{Command: []string{"true"}, Format: FormatExit}}}},
+		{ID: "x", Gates: map[string][]Option{"nope": {{Command: []string{"true"}, Format: FormatExit}}}},
+		{ID: "x", Gates: map[string][]Option{"unit": {{Format: FormatExit}}}},
+		{ID: "x", Gates: map[string][]Option{"coverage": {{Command: []string{"cov"}, Format: FormatExit}}}},
+	} {
+		if _, err := Builtin().With([]Language{bad}); err == nil {
+			t.Errorf("must refuse %+v", bad)
+		}
+	}
+	if g := (Table{{ID: "dep", Detect: []string{"x"}, Gates: map[string][]Option{"unit": {{Command: []string{"t"}, Format: FormatExit, When: When{Dep: "jest"}}}}}}).Defaults("dep", Repo{Deps: map[string]bool{"jest": true}}); g[4].Command[0] != "t" {
+		t.Errorf("a dependency condition: %+v", g[4])
 	}
 }
 

@@ -50,3 +50,9 @@ cases:
   - {name: developer saves its result, command: "athel build save CHG-001 T-01 -", agent: athel:developer, expect: {decision: allow, rule: "7x"}}
   - {name: QA runs the worktree's tests with go -C, command: "go -C {tree} test ./...", agent: athel:qa, expect: {decision: allow, rule: "10"}}
   - {name: developer vets the worktree with go -C, command: "go -C {tree} vet ./...", agent: athel:developer, expect: {decision: allow, rule: "10"}}
+  - {name: npm test runs the repo's node tests, command: npm test, expect: {decision: allow, rule: "10"}}
+  - {name: node test runner, command: node --test, expect: {decision: allow, rule: "10"}}
+  - {name: npm install reaches the registry and asks, command: npm install left-pad, expect: {decision: approve, rule: "11"}}
+  - {name: a local script named like a Node tool, command: ./tools/eslint --fix, expect: {decision: approve, rule: "7u"}}
+  - {name: npx of an unknown package, command: npx some-package, expect: {decision: approve, rule: "7u"}}
+  - {name: npm script that does not exist, command: npm run nope, expect: {decision: approve, rule: "7u"}}

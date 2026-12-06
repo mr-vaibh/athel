@@ -60,8 +60,19 @@ func (w *walker) expand(c Command, hdoc *syntax.Word) {
 		if len(c.Args) > 1 {
 			w.script(c.Args[1], "source")
 		}
+	default:
+		w.expandRunner(c, name, base)
+	}
+}
+
+// expandRunner expands what runs other commands from a file: a Makefile, a package.json script
+// or a local shell script.
+func (w *walker) expandRunner(c Command, name, base string) {
+	switch {
 	case base == "make" || base == "gmake":
 		w.make(c)
+	case packageManagers[base]:
+		w.packageScript(c, base)
 	case isScriptPath(name) && w.script(c.Args[0], ""):
 	default:
 		w.record(c)
