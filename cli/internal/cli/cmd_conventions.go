@@ -92,7 +92,7 @@ func cmdReposSurvey(r *runCtx, args []string) (any, error) {
 	if _, err := r.writeRepoFiles(c.Remote, map[string][]byte{"survey.json": b}); err != nil {
 		return nil, err
 	}
-	return s, nil
+	return r.plannedGates(s, c.Path), nil
 }
 
 type conventionsDoc struct {

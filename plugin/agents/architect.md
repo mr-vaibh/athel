@@ -57,6 +57,12 @@ or `env_actions` in the plan, not reasons to stop planning.
    build, tests and lint) and `map.md` (modules, entry points, external clients, data access)
    with `athel conventions save <repo> -`. For a new project, use `--new` and raise one card to
    confirm the conventions.
+   The survey's `gates` say what each quality gate will run in this repo (its language, install,
+   audit, and each gate's command). Record the test runner, package manager and tools in
+   conventions.md. A gate with no command is unavailable and blocks the build (doc 06): plan a
+   first task that adds the missing tool to the repo's dev dependencies and lockfile (a test
+   runner, a coverage package, a linter or its security plugin), or raise a card when the repo's
+   owners must choose.
    If the repo keeps tests where the defaults do not look (Athel knows `_test.go`, `.test.ts`,
    `.spec.ts`, `test_*.py`, `*Test.java`, `*Spec.kt`, `_spec.rb`, and `test/`, `tests/`,
    `spec/`, `src/test/` folders), save its own locations, for example
