@@ -270,6 +270,38 @@ func TestSecurityAndAudit(t *testing.T) {
 	}
 }
 
+// TestPythonGateCommands (M5.5-plan task 10): every gate from the worktree's .venv, with ruff's
+// concise lines, mypy's errors as lines, pytest's JUnit and pytest-cov's lcov.
+func TestPythonGateCommands(t *testing.T) {
+	bins := map[string]bool{"ruff": true, "mypy": true, "pytest": true, "coverage": true, "python": true, "pip-audit": true}
+	got := map[string]string{}
+	for _, g := range Builtin().Defaults(Python, Repo{Bins: bins}) {
+		if len(g.Command) > 0 {
+			got[g.ID] = strings.Join(g.Command, " ") + " [" + g.Format + "]"
+		}
+	}
+	for id, want := range map[string]string{
+		"format":        ".venv/bin/ruff format --check --quiet . [exit]",
+		"lint":          ".venv/bin/ruff check --output-format concise --no-fix . [lint-lines]",
+		"build":         ".venv/bin/python -m compileall -q -x (^|/)\\.venv/ . [exit]",
+		"types":         ".venv/bin/mypy --no-error-summary --hide-error-context . [lint-lines]",
+		"unit":          ".venv/bin/pytest -q --junitxml={profile} [junit]",
+		"coverage":      ".venv/bin/pytest -q --cov=. --cov-report=lcov:{profile} [lcov]",
+		"complexity":    ".venv/bin/ruff check --output-format concise --no-fix --select C901,PLR0915 --config lint.mccabe.max-complexity = 15 --config lint.pylint.max-statements = 80 . [lint-lines]",
+		"security-scan": ".venv/bin/ruff check --output-format concise --no-fix --select S . [lint-lines]",
+	} {
+		if got[id] != want {
+			t.Errorf("%s: %q, want %q", id, got[id], want)
+		}
+	}
+	if a, ok := Builtin().AuditFor(Python, Repo{Bins: bins}); !ok || a.Format != FormatPipAudit {
+		t.Errorf("python audit: %+v", a)
+	}
+	if g := Builtin().Defaults(Python, Repo{}); len(g[4].Command) != 0 {
+		t.Errorf("no .venv yet: no commands: %+v", g[4])
+	}
+}
+
 func TestFindingsAgainstBaseline(t *testing.T) {
 	base := "main.go:14:12: G114: Use of net/http serve function (gosec)\n1 issues:\n* gosec: 1\n"
 	now := "main.go:20:12: G114: Use of net/http serve function (gosec)\napi/a.go:3:1: exported func X should have comment (revive)\n2 issues:\n"

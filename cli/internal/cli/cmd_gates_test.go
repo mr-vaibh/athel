@@ -729,6 +729,64 @@ exit 1
 	}
 }
 
+// TestPythonFindings (M5.5-plan tasks 10 and 11): mypy's errors, ruff's security rules and
+// pip-audit's advisories are judged against the baseline: only new ones fail.
+func TestPythonFindings(t *testing.T) {
+	h, tree := pythonFindingsFixture(t)
+	h.mustOK("gate", "baseline", "CHG-001", "T-01")
+	h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01")
+	if ty, sec := lastStatus(t, h, "types"), lastStatus(t, h, "security-scan"); ty != "pass" || sec != "pass" {
+		t.Fatalf("old errors and findings do not count: types %s, security %s", ty, sec)
+	}
+	for _, f := range []struct{ name, body string }{{"src/typo", "x\n"}, {"src/shell", "x\n"}, {"requirements.txt", "jinja2==2.11.2\nbadpkg==1.0\n"}} {
+		if out, err := commit(t, h, tree, f.name, f.body, goodMsg, "--no-verify"); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01")
+	for _, tc := range []struct{ gate, want, not string }{
+		{"types", "Incompatible return value type", "old type error"},
+		{"security-scan", "new SAST finding: src/a.py:9:5: S602 subprocess call", "S101"},
+		{"security-scan", "vulnerable dependency: GHSA-1111-2222-3333 in badpkg@1.0, fixed in badpkg@1.1", "PYSEC-2021-66"},
+	} {
+		res := lastResult(t, h, tc.gate)
+		if d := fmt.Sprint(res["details"]); res["status"] != "fail" || !strings.Contains(d, tc.want) || strings.Contains(d, tc.not) {
+			t.Errorf("%s: %v; want %q and not %q in %s", tc.gate, res["status"], tc.want, tc.not, d)
+		}
+	}
+}
+
+// pythonFindingsFixture is a Go repo seen as a Python-like language whose mypy, ruff and pip-audit
+// (scripted in .venv/bin) each report one finding on base and a new one after a change.
+func pythonFindingsFixture(t *testing.T) (*harness, string) {
+	h, tree := goGates(t)
+	scripts := map[string]string{
+		"mypy": "#!/bin/sh\necho 'main.go:1: error: old type error  [misc]'\n[ -f src/typo ] && echo 'src/a.py:4: error: Incompatible return value type  [return-value]'\nexit 1\n",
+		"ruff": "#!/bin/sh\necho 'main.go:2:1: S101 Use of assert detected'\n[ -f src/shell ] && echo 'src/a.py:9:5: S602 subprocess call with shell=True identified'\nexit 1\n",
+		"pip-audit": "#!/bin/sh\nnew=''\ngrep -q badpkg requirements.txt && new=',{\"name\":\"badpkg\",\"version\":\"1.0\",\"vulns\":[{\"id\":\"GHSA-1111-2222-3333\",\"fix_versions\":[\"1.1\"]}]}'\n" +
+			"printf '{\"dependencies\":[{\"name\":\"jinja2\",\"version\":\"2.11.2\",\"vulns\":[{\"id\":\"PYSEC-2021-66\",\"fix_versions\":[\"2.11.3\"]}]}%s]}' \"$new\"\nexit 1\n",
+	}
+	if err := os.MkdirAll(filepath.Join(tree, ".venv", "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range scripts {
+		if err := os.WriteFile(filepath.Join(tree, ".venv", "bin", name), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := "schema: athel/gates@1\nlanguages:\n  - id: pyish\n    detect: [go.mod]\n    gates:\n" +
+		"      types: [{command: [.venv/bin/mypy, .], format: lint-lines}]\n" +
+		"      security-scan: [{command: [.venv/bin/ruff, check, --select, S, .], format: lint-lines}]\n" +
+		"    audit: [{command: [.venv/bin/pip-audit, --format, json], format: pip-audit}]\n"
+	if err := os.WriteFile(filepath.Join(h.root, ".athel", "config", "gates.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := commit(t, h, tree, "requirements.txt", "jinja2==2.11.2\n", goodMsg, "--no-verify"); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	return h, tree
+}
+
 // lastStatus is a gate's status in the task's latest gate run.
 func lastStatus(t *testing.T, h *harness, gate string) string {
 	t.Helper()

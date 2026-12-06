@@ -20,20 +20,23 @@ const (
 	FormatESLint    = "eslint-json"  // `eslint --format json`: findings, compared as lint lines
 	FormatGovulnchk = "govulncheck"  // govulncheck's text report: advisories (an audit)
 	FormatNpmAudit  = "npm-audit"    // `npm audit --json`: advisories (an audit)
+	FormatPipAudit  = "pip-audit"    // `pip-audit --format json`: advisories (an audit)
 )
 
 // auditFormats are the formats a dependency audit can be read in.
-var auditFormats = []string{FormatGovulnchk, FormatNpmAudit}
+var auditFormats = []string{FormatGovulnchk, FormatNpmAudit, FormatPipAudit}
 
 // formatsFor are the formats each pass criterion can judge.
 var formatsFor = map[string][]string{
-	NoOutput:    {FormatExit},
-	ExitZero:    {FormatExit},
+	NoOutput: {FormatExit},
+	// a type checker's errors as lint lines: only errors new against the baseline fail (doc 06:
+	// "zero new type errors").
+	ExitZero:    {FormatExit, FormatLintLines},
 	NewFindings: {FormatLintLines, FormatESLint},
-	Complexity:  {FormatESLint},
+	Complexity:  {FormatESLint, FormatLintLines},
 	Tests:       {FormatGoTest, FormatJUnit, FormatJestJSON, FormatExit},
 	Coverage:    {FormatGoCover, FormatLCOV},
-	Security:    {FormatGosec, FormatESLint},
+	Security:    {FormatGosec, FormatESLint, FormatLintLines},
 }
 
 // When narrows an option to repos that have what its command needs; every field set must hold.
@@ -118,7 +121,9 @@ func Builtin() Table {
 	venv := func(req string) Install {
 		return Install{When: When{File: req}, Steps: [][]string{{"python3", "-m", "venv", ".venv"}, {".venv/bin/pip", "install", "--no-input", "-r", req}}}
 	}
-	python := Language{ID: Python, Detect: []string{"pyproject.toml", "setup.py", "requirements.txt"}, Gates: map[string][]Option{}, Install: []Install{
+	python := Language{ID: Python, Detect: []string{"pyproject.toml", "setup.py", "requirements.txt"}, Gates: pythonGates(), Audit: []Option{
+		{Command: []string{".venv/bin/pip-audit", "--format", "json", "--progress-spinner", "off"}, Format: FormatPipAudit, When: When{Bin: "pip-audit"}},
+	}, Install: []Install{
 		// uv and Poetry put the environment in the worktree's .venv (UV_PROJECT_ENVIRONMENT and
 		// POETRY_VIRTUALENVS_IN_PROJECT, set by the CLI).
 		{When: When{File: "uv.lock"}, Steps: [][]string{{"uv", "sync", "--frozen"}}},
@@ -159,6 +164,30 @@ func nodeGates() map[string][]Option {
 		},
 		"complexity":    {{Command: bin("eslint", "--format", "json", "--no-inline-config", "--rule", "complexity: [error, 15]", "--rule", "max-lines-per-function: [error, 80]", "."), Format: FormatESLint, When: When{Bin: "eslint"}}},
 		"security-scan": {{Command: securityESLint(bin), Format: FormatESLint, When: When{Bin: "eslint", Dep: "eslint-plugin-security"}}},
+	}
+}
+
+// pythonGates are a Python repo's gates (M5.5-plan task 10), from the worktree's .venv, which
+// the install step makes (ADR 045). ruff's concise output is already lint lines; its S rules are
+// Bandit's checks; doc 06's 80-line limit has no ruff rule, so a function's statements (PLR0915)
+// stand in for its lines (ADR 048).
+func pythonGates() map[string][]Option {
+	venv := func(tool string, args ...string) []string { return append([]string{".venv/bin/" + tool}, args...) }
+	ruff := func(args ...string) []string {
+		return venv("ruff", append([]string{"check", "--output-format", "concise", "--no-fix"}, args...)...)
+	}
+	on := func(tool string) When { return When{Bin: tool} }
+	return map[string][]Option{
+		"format": {{Command: venv("ruff", "format", "--check", "--quiet", "."), Format: FormatExit, When: on("ruff")}},
+		"lint":   {{Command: ruff("."), Format: FormatLintLines, When: on("ruff")}},
+		"build":  {{Command: venv("python", "-m", "compileall", "-q", "-x", `(^|/)\.venv/`, "."), Format: FormatExit, When: on("python")}},
+		"types":  {{Command: venv("mypy", "--no-error-summary", "--hide-error-context", "."), Format: FormatLintLines, When: on("mypy")}},
+		"unit":   {{Command: venv("pytest", "-q", "--junitxml="+ProfilePlaceholder), Format: FormatJUnit, When: on("pytest")}},
+		"coverage": {{Command: venv("pytest", "-q", "--cov=.", "--cov-report=lcov:"+ProfilePlaceholder), Format: FormatLCOV,
+			When: When{Bin: "coverage"}}},
+		"complexity": {{Command: ruff("--select", "C901,PLR0915", "--config", "lint.mccabe.max-complexity = 15",
+			"--config", "lint.pylint.max-statements = 80", "."), Format: FormatLintLines, When: on("ruff")}},
+		"security-scan": {{Command: ruff("--select", "S", "."), Format: FormatLintLines, When: on("ruff")}},
 	}
 }
 
