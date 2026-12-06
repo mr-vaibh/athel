@@ -20,3 +20,9 @@ cases:
   - {name: watch, command: watch kubectl delete deploy users, expect: {decision: deny, rule: "5"}}
   - {name: git alias to force push, command: "git -c alias.p='push --force' p origin athel/CHG-001-phone", expect: {decision: deny, rule: "3"}}
   - {name: function named like a safe command, command: "ls() { kubectl delete deploy users; }; ls", expect: {decision: deny, rule: "5"}}
+  - {name: npm script hides a prod delete, command: npm run deploy, wrap: true, expect: {decision: deny, rule: "5"}}
+  - {name: npm pre script hides a prod delete, command: npm run check, expect: {decision: deny, rule: "5"}}
+  - {name: yarn bare script hides a prod delete, command: yarn deploy, expect: {decision: deny, rule: "5"}}
+  - {name: npm script with silent flag, command: npm run --silent deploy, expect: {decision: deny, rule: "5"}}
+  - {name: npm script reads cloud credentials, command: npm run creds, expect: {decision: deny, rule: "12"}}
+  - {name: npm script force pushes, command: npm run ship, expect: {decision: deny, rule: "3"}}

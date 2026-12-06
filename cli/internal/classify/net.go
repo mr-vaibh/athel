@@ -1,6 +1,7 @@
 package classify
 
 import (
+	"path"
 	"slices"
 	"strings"
 
@@ -95,21 +96,59 @@ func remoteShell(name string, cmd shellparse.Command) Action {
 	return a
 }
 
-// pkgRule says which subcommands of a package tool publish (W3) and which only read (R0).
+// pkgRule says which subcommands of a package tool publish (W3), which only read (R0), and which
+// fetch from the network (R1).
 type pkgRule struct {
 	publish    []string
 	read       []string
-	unknown    bool // runs an arbitrary package
-	remoteRead bool // only reads from the network (a vulnerability database)
+	fetch      []string // download packages or advisories from the registry (M5.5-plan G9)
+	runAny     []string // run an arbitrary package, like npx
+	scripts    bool     // a word that is none of these is a package.json script (pnpm, yarn)
+	unknown    bool     // runs an arbitrary package
+	remoteRead bool     // only reads from the network (a vulnerability database)
 }
 
-var nodePM = pkgRule{publish: []string{"publish", "deprecate", "unpublish", "dist-tag", "owner", "token", "access"},
-	read: []string{"ls", "list", "outdated", "view", "info", "why", "audit", "version", "--version", "help", "config"}}
+var (
+	nodePublish = []string{"publish", "deprecate", "unpublish", "dist-tag", "owner", "token", "access"}
+	nodeRead    = []string{"ls", "list", "why", "version", "--version", "-v", "help", "config", "bin", "root", "prefix"}
+	nodeFetch   = []string{"install", "i", "ci", "add", "update", "up", "upgrade", "install-test", "it", "audit", "outdated", "view", "info", "show", "dedupe", "fetch", "import"}
+	nodeRunAny  = []string{"exec", "x", "dlx", "create", "init"}
+	nodePM      = pkgRule{publish: nodePublish, read: nodeRead, fetch: nodeFetch, runAny: nodeRunAny}
+	nodePMbare  = pkgRule{publish: nodePublish, read: nodeRead, fetch: nodeFetch, runAny: nodeRunAny, scripts: true}
+)
+
+// scriptRuns are the verbs that run a package.json script. A script call the parser could expand
+// never reaches the classifier; one that is still here could not be read (M5.5-plan G9).
+var scriptRuns = []string{"run", "run-script", "rum", "urn", "test", "t", "tst", "start", "stop", "restart"}
+
+// nodeTools are a Node repo's own checkers and test runners. They run the repo's code and
+// configuration locally, as `go test` does, and are trusted only by name or from
+// node_modules/.bin, never from another path (M5.5-plan G9).
+var nodeTools = map[string]bool{"node": true, "eslint": true, "prettier": true, "tsc": true, "jest": true, "vitest": true}
+
+// testRunner: Jest and Vitest only run tests; node runs them with --test.
+func testRunner(name string, args []shellparse.Word) bool {
+	if name == "jest" || name == "vitest" {
+		return true
+	}
+	return name == "node" && slices.ContainsFunc(args, func(w shellparse.Word) bool { return w.Known && w.Value == "--test" })
+}
+
+// nodeToolPath reports whether name is a Node tool run by name or from the repo's node_modules/.bin.
+func nodeToolPath(name string) bool {
+	base := path.Base(name)
+	if !nodeTools[base] {
+		return false
+	}
+	return !strings.Contains(name, "/") || strings.TrimPrefix(name, "./") == "node_modules/.bin/"+base
+}
 
 var genericPublish = pkgRule{publish: []string{"publish", "deploy", "push", "upload", "release"}}
 
 var pkgRules = map[string]pkgRule{
-	"npm": nodePM, "pnpm": nodePM, "yarn": nodePM, "bun": nodePM,
+	"npm": nodePM, "pnpm": nodePMbare, "yarn": nodePMbare, "bun": nodePM,
+	"node": {read: []string{"--version", "-v"}}, "eslint": {read: []string{"--version", "-v"}}, "prettier": {read: []string{"--version", "-v"}},
+	"tsc": {read: []string{"--version", "-v"}}, "jest": {read: []string{"--version"}}, "vitest": {read: []string{"--version"}},
 	"npx": {unknown: true}, "pnpx": {unknown: true}, "bunx": {unknown: true}, "uvx": {unknown: true}, "pipx": {unknown: true},
 	"go":    {read: []string{"env", "version", "list", "doc", "help"}},
 	"cargo": {publish: []string{"publish", "yank", "owner"}},
@@ -145,6 +184,9 @@ func packageCommand(name string, cmd shellparse.Command, cwd string) (Action, bo
 		sub = known(pos[0])
 	}
 	a := Action{Tool: name, Verb: sub, Text: text(cmd), Tier: W0}
+	if testRunner(name, cmd.Args) {
+		a.Verb = "test" // QA may run tests (ADR 024), whatever the runner calls its own subcommand
+	}
 	for _, flag := range dirFlags {
 		if w, ok := vals[flag]; ok {
 			a.Paths = append(a.Paths, pathOf(cwd, w))
@@ -153,12 +195,16 @@ func packageCommand(name string, cmd shellparse.Command, cwd string) (Action, bo
 	switch {
 	case rule.remoteRead:
 		a.Tier, a.Remote = R1, true
-	case rule.unknown:
+	case rule.unknown, slices.Contains(rule.runAny, sub):
 		a.Uncertain = UnknownCommand
 	case slices.Contains(rule.publish, sub):
 		a.Tier, a.Remote = W3, true
 	case slices.Contains(rule.read, sub):
 		a.Tier = R0
+	case slices.Contains(rule.fetch, sub):
+		a.Tier, a.Remote = R1, true
+	case rule.fetch != nil && (slices.Contains(scriptRuns, sub) || rule.scripts && sub != ""):
+		a.Uncertain = Unresolved
 	}
 	return a, true
 }

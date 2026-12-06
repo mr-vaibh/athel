@@ -333,9 +333,68 @@ func TestBuildToolFolder(t *testing.T) {
 	}
 }
 
+// TestNodeTools (M5.5-plan G9): installs and audits reach the registry (R1); the repo's own
+// checkers and test runners are local (W0); a script call is judged by its body, and one whose
+// body cannot be read is unresolved.
+func TestNodeTools(t *testing.T) {
+	pkg := `{"scripts": {"test": "jest --ci", "lint": "eslint . && git push -f", "typecheck": "tsc --noEmit", "e2e": "playwright test"}}`
+	opts := Options{ReadFile: func(p string) ([]byte, error) {
+		if p == "/w/package.json" {
+			return []byte(pkg), nil
+		}
+		return nil, errors.New("not found")
+	}}
+	for _, tt := range []struct {
+		cmd       string
+		tier      Tier
+		remote    bool
+		uncertain string
+	}{
+		{"npm ci --ignore-scripts", R1, true, ""},
+		{"pnpm install --frozen-lockfile --ignore-scripts", R1, true, ""},
+		{"yarn add left-pad", R1, true, ""},
+		{"npm audit --json", R1, true, ""},
+		{"npm ls", R0, false, ""},
+		{"node --test", W0, false, ""},
+		{"node_modules/.bin/eslint --format json .", W0, false, ""},
+		{"prettier -l .", W0, false, ""},
+		{"tsc --noEmit", W0, false, ""},
+		{"vitest run", W0, false, ""},
+		{"npm test", W0, false, ""},
+		{"npm run typecheck", W0, false, ""},
+		{"npm run lint", X, true, ""},
+		{"npm run e2e", W0, false, UnknownCommand},
+		{"npm run nope", W0, false, Unresolved},
+		{"yarn nope", W0, false, Unresolved},
+		{"pnpm exec anything", W0, false, UnknownCommand},
+		{"yarn dlx anything", W0, false, UnknownCommand},
+	} {
+		t.Run(tt.cmd, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tt.cmd})
+			r := Classify(Call{Tool: "Bash", Input: raw, Cwd: "/w"}, testPolicy(t, nil), opts)
+			tier, _ := strictest(r)
+			remote, uncertain := false, ""
+			for _, a := range r.Actions {
+				remote = remote || a.Remote
+				if a.Uncertain != "" {
+					uncertain = a.Uncertain
+				}
+			}
+			if strings.HasPrefix(tt.cmd, "node --test") || strings.HasPrefix(tt.cmd, "vitest") {
+				if v := r.Actions[0].Verb; v != "test" {
+					t.Errorf("a test runner's verb is test, got %q", v)
+				}
+			}
+			if tier != tt.tier || remote != tt.remote || uncertain != tt.uncertain {
+				t.Errorf("tier %s remote %v uncertain %q, want %s %v %q; actions %+v", tier, remote, uncertain, tt.tier, tt.remote, tt.uncertain, r.Actions)
+			}
+		})
+	}
+}
+
 func TestPackagesInterpretersAndFiles(t *testing.T) {
 	checkTiers(t, testPolicy(t, nil), []tierCase{
-		{"npm install", W0, ""}, {"npm ls", R0, ""}, {"npm publish", W3, ""}, {"pnpm publish", W3, ""}, {"npx some-tool", W0, ""},
+		{"npm install", R1, ""}, {"npm ls", R0, ""}, {"npm publish", W3, ""}, {"pnpm publish", W3, ""}, {"npx some-tool", W0, ""},
 		{"go test ./...", W0, ""}, {"go version", R0, ""}, {"cargo publish", W3, ""}, {"cargo build", W0, ""},
 		{"pip install -r req.txt", W0, ""}, {"twine upload dist/*", W3, ""}, {"mvn deploy", W3, ""}, {"gradle build", W0, ""},
 		{"python3 -c 'import os; os.remove(\"x\")'", W0, ""}, {"node script.js", W0, ""},

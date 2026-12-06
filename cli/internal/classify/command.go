@@ -118,6 +118,9 @@ var matchers = []matcher{
 		if flags, ok := interpreters[name]; ok && hasAnyFlag(cmd.Args, flags) {
 			return Action{Tool: name, Tier: W0, Text: text(cmd), Uncertain: UnknownCommand}, name + " runs inline code that is not analysed", true
 		}
+		if nodeTools[name] && !nodeToolPath(cmd.Name()) {
+			return Action{}, "", false // a script named like a Node tool is not that tool
+		}
 		a, ok := packageCommand(name, cmd, cl.cwd)
 		return a, "", ok
 	},
