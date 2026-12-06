@@ -72,7 +72,7 @@ func TestMayChangeDependencies(t *testing.T) {
 
 func TestSecurityGateDefault(t *testing.T) {
 	var sec Gate
-	for _, g := range Defaults(Go, nil) {
+	for _, g := range Builtin().Defaults(Go, Repo{}) {
 		if g.ID == "security-scan" {
 			sec = g
 		}

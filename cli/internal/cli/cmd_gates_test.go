@@ -9,6 +9,7 @@ import (
 	"time"
 
 	aerr "github.com/mr-vaibh/athel/cli/internal/errors"
+	"github.com/mr-vaibh/athel/cli/internal/gates"
 )
 
 // goGates is a building change on users, whose base is a small Go module with a passing test,
@@ -213,7 +214,7 @@ func TestGateNodeDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	var have []string
-	for _, g := range (gateTask{dir: dir, lang: "node"}).defaults() {
+	for _, g := range gates.Builtin().Defaults(gates.Node, repoFacts(dir)) {
 		if len(g.Command) > 0 {
 			have = append(have, g.ID+"="+strings.Join(g.Command, " "))
 		}
@@ -224,7 +225,7 @@ func TestGateNodeDefaults(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, g := range (gateTask{dir: dir, lang: "node"}).defaults() {
+	for _, g := range gates.Builtin().Defaults(gates.Node, repoFacts(dir)) {
 		if len(g.Command) > 0 {
 			t.Errorf("an unreadable package.json has no scripts: %+v", g)
 		}
@@ -390,6 +391,51 @@ func TestGateOverrides(t *testing.T) {
 		if _, env := h.runJSON("gate", "run", "CHG-001", "T-01"); errCode(env) != string(aerr.PolicyConfigInvalid) {
 			t.Errorf("%q: %v", bad, env)
 		}
+	}
+}
+
+// TestGateLanguagesFromConfig (M5.5-plan task 3): gates.yaml's languages change how a gate is run
+// for every repo of that language, and are refused when a gate could not judge the output.
+func TestGateLanguagesFromConfig(t *testing.T) {
+	h, _ := goGates(t)
+	cfg := filepath.Join(h.root, ".athel", "config", "gates.yaml")
+	lang := "schema: athel/gates@1\nlanguages:\n  - id: go\n    gates:\n      format: [{command: [go, version], format: exit}]\n"
+	if err := os.WriteFile(cfg, []byte(lang), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.mustOK("gate", "baseline", "CHG-001", "T-01")
+	// `go version` prints a line, so the format gate judges it as a formatter with files to fix.
+	if _, env := h.runJSON("gate", "run", "CHG-001", "T-01"); !strings.Contains(asJSON(t, env), "format fail: the formatter wants to change files") {
+		t.Errorf("the configured format command runs: %v", env)
+	}
+	if show := asJSON(t, h.mustOK("gate", "show", "CHG-001", "T-01")); !strings.Contains(show, `"command":["go","version"]`) {
+		t.Errorf("its command is recorded: %s", show)
+	}
+	bad := "schema: athel/gates@1\nlanguages:\n  - id: go\n    gates:\n      coverage: [{command: [go, version], format: exit}]\n"
+	if err := os.WriteFile(cfg, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, env := h.runJSON("gate", "run", "CHG-001", "T-01"); errCode(env) != string(aerr.PolicyConfigInvalid) || !strings.Contains(asJSON(t, env), "cannot be judged") {
+		t.Errorf("a format coverage cannot read: %v", env)
+	}
+}
+
+func TestRepoFacts(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "node_modules", ".bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"package.json": `{"scripts":{"test":"jest"},"dependencies":{"express":"4"},"devDependencies":{"jest":"29"}}`, "node_modules/.bin/jest": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := repoFacts(dir)
+	if !r.Scripts["test"] || !r.Deps["express"] || !r.Deps["jest"] || r.Deps["test"] || !r.Bins["jest"] {
+		t.Errorf("%+v", r)
+	}
+	if r := repoFacts(t.TempDir()); len(r.Scripts)+len(r.Deps)+len(r.Bins) != 0 {
+		t.Errorf("an empty folder: %+v", r)
 	}
 }
 

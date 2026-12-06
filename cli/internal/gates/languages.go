@@ -1,0 +1,170 @@
+package gates
+
+import (
+	"fmt"
+	"slices"
+)
+
+// Output formats: how Athel reads what a gate command prints or writes (M5.5-plan task 3).
+// Each pass criterion accepts the formats it can judge; a language's table names one per gate.
+const (
+	FormatExit      = "exit"         // only the exit code (and, for no-output, the output's absence)
+	FormatGoTest    = "go-test-json" // `go test -json`: per-test results
+	FormatGoCover   = "go-cover"     // a Go cover profile at the profile placeholder
+	FormatLintLines = "lint-lines"   // one finding per line, `path:line[:col]: message`
+	FormatGosec     = "gosec"        // golangci-lint's gosec lines
+)
+
+// formatsFor are the formats each pass criterion can judge.
+var formatsFor = map[string][]string{
+	NoOutput:    {FormatExit},
+	ExitZero:    {FormatExit},
+	NewFindings: {FormatLintLines},
+	Tests:       {FormatGoTest, FormatExit},
+	Coverage:    {FormatGoCover},
+	Security:    {FormatGosec},
+}
+
+// When narrows an option to repos that have what its command needs; every field set must hold.
+type When struct {
+	Script string `yaml:"script,omitempty" json:"script,omitempty"` // a package.json script
+	Dep    string `yaml:"dep,omitempty" json:"dep,omitempty"`       // a dependency or dev dependency
+	Bin    string `yaml:"bin,omitempty" json:"bin,omitempty"`       // an executable in node_modules/.bin
+}
+
+// Option is one way to run a gate in a language. A gate's options are tried in order; the first
+// whose When holds is used, and none means the gate is unavailable (doc 06).
+type Option struct {
+	Command []string `yaml:"command,omitempty" json:"command,omitempty"`
+	Format  string   `yaml:"format" json:"format"`
+	When    When     `yaml:"when,omitempty" json:"when,omitempty"`
+	builtin bool     // computed by Athel's own Go analysis; never set from configuration
+}
+
+// Language is how Athel recognises a repo's language and runs each gate there. Pass criteria,
+// stages and waiver rules are doc 06's and stay out of the table, so a language can only say how
+// to measure, never how strictly.
+type Language struct {
+	ID     string              `yaml:"id" json:"id"`
+	Detect []string            `yaml:"detect" json:"detect"` // top-level files, any of which marks the language
+	Gates  map[string][]Option `yaml:"gates" json:"gates"`
+}
+
+// Repo is what the options' conditions look at in a worktree.
+type Repo struct {
+	Scripts, Deps, Bins map[string]bool
+}
+
+func (w When) holds(r Repo) bool {
+	return (w.Script == "" || r.Scripts[w.Script]) && (w.Dep == "" || r.Deps[w.Dep]) && (w.Bin == "" || r.Bins[w.Bin])
+}
+
+// Table is the languages Athel knows, tried in order by Detect.
+type Table []Language
+
+// Builtin is Athel's own table: Go with its built-in commands and analysis, and Node through the
+// repo's package.json scripts.
+func Builtin() Table {
+	golang := Language{ID: Go, Detect: []string{"go.mod"}, Gates: map[string][]Option{
+		// golangci-lint may run in several worktrees at once, which it refuses unless asked.
+		"format":        {{Command: []string{"gofmt", "-l", "."}, Format: FormatExit}},
+		"lint":          {{Command: []string{"golangci-lint", "run", "--allow-parallel-runners", "./..."}, Format: FormatLintLines}},
+		"build":         {{Command: []string{"go", "build", "./..."}, Format: FormatExit}},
+		"types":         {{Command: []string{"go", "vet", "./..."}, Format: FormatExit}},
+		"unit":          {{Command: []string{"go", "test", "-json", "-count=1", "./..."}, Format: FormatGoTest}},
+		"coverage":      {{Command: []string{"go", "test", "-count=1", "-coverprofile=" + ProfilePlaceholder, "./..."}, Format: FormatGoCover}},
+		"security-scan": {{Command: []string{"golangci-lint", "run", "--allow-parallel-runners", "--enable-only", "gosec", "./..."}, Format: FormatGosec}},
+		"complexity":    {{Format: FormatExit, builtin: true}},
+		"mutation":      {{Format: FormatExit, builtin: true}},
+		"performance":   {{Format: FormatExit, builtin: true}},
+	}}
+	node := Language{ID: Node, Detect: []string{"package.json"}, Gates: map[string][]Option{}}
+	for gate, script := range map[string]string{"format": "format:check", "lint": "lint", "build": "build", "types": "typecheck", "unit": "test"} {
+		format := FormatExit
+		if gate == "lint" {
+			format = FormatLintLines
+		}
+		node.Gates[gate] = []Option{{Command: []string{"npm", "run", "--silent", script}, Format: format, When: When{Script: script}}}
+	}
+	return Table{golang, node}
+}
+
+// Detect is a repo's language from its top-level files: the first language in the table with
+// one of its files, or "".
+func (t Table) Detect(files []string) string {
+	for _, l := range t {
+		if slices.ContainsFunc(l.Detect, func(f string) bool { return slices.Contains(files, f) }) {
+			return l.ID
+		}
+	}
+	return ""
+}
+
+// Defaults are doc 06's gates for a repo in lang, each with the first of the language's options
+// the repo can run. A gate with no such option is unavailable; a language the table does not
+// know has only Athel's language-neutral checks.
+func (t Table) Defaults(lang string, repo Repo) []Gate {
+	var opts map[string][]Option
+	if i := slices.IndexFunc(t, func(l Language) bool { return l.ID == lang }); i >= 0 {
+		opts = t[i].Gates
+	}
+	out := make([]Gate, 0, len(defaultGates))
+	for _, g := range defaultGates {
+		for _, o := range opts[g.ID] {
+			if o.When.holds(repo) {
+				g.Command, g.Format, g.Builtin = o.Command, o.Format, g.Builtin || o.builtin
+				break
+			}
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// With adds a configuration's languages (gates.yaml `languages:`): a language Athel already knows
+// gets the named gates' options replaced, keeping the others; a new language is tried first. Each
+// option must name a command and a format its gate's pass criterion can judge, and only gates
+// that run a command may be given one.
+func (t Table) With(extra []Language) (Table, error) {
+	out := slices.Clone(t)
+	for _, l := range extra {
+		if err := checkLanguage(l); err != nil {
+			return nil, err
+		}
+		i := slices.IndexFunc(out, func(k Language) bool { return k.ID == l.ID })
+		if i < 0 {
+			out = append(Table{l}, out...)
+			continue
+		}
+		merged := Language{ID: l.ID, Detect: out[i].Detect, Gates: map[string][]Option{}}
+		for g, o := range out[i].Gates {
+			merged.Gates[g] = o
+		}
+		for g, o := range l.Gates {
+			merged.Gates[g] = o
+		}
+		if len(l.Detect) > 0 {
+			merged.Detect = l.Detect
+		}
+		out[i] = merged
+	}
+	return out, nil
+}
+
+func checkLanguage(l Language) error {
+	for id, opts := range l.Gates {
+		i := slices.IndexFunc(defaultGates, func(g Gate) bool { return g.ID == id })
+		if i < 0 || defaultGates[i].Builtin {
+			return fmt.Errorf("language %s: %s is not a gate that runs a command", l.ID, id)
+		}
+		for _, o := range opts {
+			if len(o.Command) == 0 {
+				return fmt.Errorf("language %s, gate %s: an option needs a command", l.ID, id)
+			}
+			if !slices.Contains(formatsFor[defaultGates[i].Pass], o.Format) {
+				return fmt.Errorf("language %s, gate %s: format %q cannot be judged by %s; use one of %v", l.ID, id, o.Format, defaultGates[i].Pass, formatsFor[defaultGates[i].Pass])
+			}
+		}
+	}
+	return nil
+}

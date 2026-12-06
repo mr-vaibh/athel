@@ -89,7 +89,6 @@ type gateTask struct {
 	c       *state.Change
 	task    plan.Task
 	dir     string
-	lang    string
 	base    string // the commit the change's branch was cut from
 }
 
@@ -150,54 +149,94 @@ func (r *runCtx) withWorktree(g gateTask) (gateTask, error) {
 		return gateTask{}, aerr.New(aerr.StateNotFound, c.ID+" has no worktree in "+g.task.Repo).WithNextAction("athel git preflight " + c.ID + " " + g.task.Repo)
 	}
 	g.dir, g.base = filepath.Join(s.WS.Root, filepath.FromSlash(w.Worktree)), w.BaseHead
-	entries, err := os.ReadDir(g.dir)
-	if err != nil {
-		return gateTask{}, aerr.Wrap(aerr.StateIO, "read "+g.dir, err)
-	}
-	var files []string
-	for _, e := range entries {
-		files = append(files, e.Name())
-	}
-	g.lang = gates.Detect(files)
 	return g, nil
 }
 
-// gateList is the task repo's gates: the defaults, with the repo's gates.yaml overrides.
+// gatesConfig is the workspace's gates.yaml: per-repo overrides and extra languages.
+type gatesConfig struct {
+	Repos     map[string][]gates.Gate `yaml:"repos"`
+	Languages []gates.Language        `yaml:"languages"`
+}
+
+// gateList is the task repo's gates: its language's options from Athel's table and gates.yaml's
+// languages, then the repo's gates.yaml overrides (M5.5-plan task 3).
 func (r *runCtx) gateList(g gateTask) ([]gates.Gate, error) {
-	b, err := os.ReadFile(filepath.Join(g.s.WS.Root, ".athel", "config", "gates.yaml"))
-	if errors.Is(err, os.ErrNotExist) {
-		return g.defaults(), nil
-	}
+	cfg, err := r.readGatesConfig(g.s)
 	if err != nil {
-		return nil, aerr.Wrap(aerr.StateIO, "read .athel/config/gates.yaml", err)
+		return nil, err
 	}
-	if err := r.registry().ValidateYAML("athel/gates@1", b); err != nil {
+	table, err := gates.Builtin().With(cfg.Languages)
+	if err != nil {
 		return nil, aerr.Wrap(aerr.PolicyConfigInvalid, ".athel/config/gates.yaml", err)
 	}
-	var cfg struct {
-		Repos map[string][]gates.Gate `yaml:"repos"`
+	files, err := topFiles(g.dir)
+	if err != nil {
+		return nil, err
 	}
-	if err := yaml.Unmarshal(b, &cfg); err != nil {
-		return nil, aerr.Wrap(aerr.PolicyConfigInvalid, ".athel/config/gates.yaml", err)
-	}
-	list, err := gates.Override(g.defaults(), cfg.Repos[g.task.Repo])
+	list, err := gates.Override(table.Defaults(table.Detect(files), repoFacts(g.dir)), cfg.Repos[g.task.Repo])
 	if err != nil {
 		return nil, aerr.Wrap(aerr.PolicyConfigInvalid, ".athel/config/gates.yaml", err)
 	}
 	return list, nil
 }
 
-func (g gateTask) defaults() []gates.Gate {
-	scripts := map[string]bool{}
-	if b, err := os.ReadFile(filepath.Join(g.dir, "package.json")); err == nil {
-		var pkg struct{ Scripts map[string]string }
+func (r *runCtx) readGatesConfig(s *state.Store) (gatesConfig, error) {
+	var cfg gatesConfig
+	b, err := os.ReadFile(filepath.Join(s.WS.Root, ".athel", "config", "gates.yaml"))
+	if errors.Is(err, os.ErrNotExist) {
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, aerr.Wrap(aerr.StateIO, "read .athel/config/gates.yaml", err)
+	}
+	if err := r.registry().ValidateYAML("athel/gates@1", b); err != nil {
+		return cfg, aerr.Wrap(aerr.PolicyConfigInvalid, ".athel/config/gates.yaml", err)
+	}
+	if err := yaml.Unmarshal(b, &cfg); err != nil {
+		return cfg, aerr.Wrap(aerr.PolicyConfigInvalid, ".athel/config/gates.yaml", err)
+	}
+	return cfg, nil
+}
+
+func topFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, aerr.Wrap(aerr.StateIO, "read "+dir, err)
+	}
+	var files []string
+	for _, e := range entries {
+		files = append(files, e.Name())
+	}
+	return files, nil
+}
+
+// repoFacts is what the language options' conditions look at: package.json's scripts and
+// dependencies, and the executables in node_modules/.bin. A file that cannot be read adds nothing.
+func repoFacts(dir string) gates.Repo {
+	r := gates.Repo{Scripts: map[string]bool{}, Deps: map[string]bool{}, Bins: map[string]bool{}}
+	if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil { //nolint:gosec // a fixed name in Athel's own worktree, only read
+		var pkg struct {
+			Scripts         map[string]string
+			Dependencies    map[string]string
+			DevDependencies map[string]string `json:"devDependencies"`
+		}
 		if json.Unmarshal(b, &pkg) == nil {
 			for name := range pkg.Scripts {
-				scripts[name] = true
+				r.Scripts[name] = true
+			}
+			for _, deps := range []map[string]string{pkg.Dependencies, pkg.DevDependencies} {
+				for name := range deps {
+					r.Deps[name] = true
+				}
 			}
 		}
 	}
-	return gates.Defaults(g.lang, scripts)
+	if bins, err := os.ReadDir(filepath.Join(dir, "node_modules", ".bin")); err == nil {
+		for _, b := range bins {
+			r.Bins[b.Name()] = true
+		}
+	}
+	return r
 }
 
 func (r *runCtx) loadGates(g gateTask) (*gateFile, error) {
@@ -418,7 +457,7 @@ func (r *runCtx) judgeOutput(g gateTask, base *gateBaseline, gate gates.Gate, ex
 		o.Status, o.Summary, o.Details = gates.Fail, "the formatter wants to change files", tail(out)
 	case gate.Pass == gates.NewFindings:
 		r.judgeLint(g, base, out, o)
-	case gate.Pass == gates.Tests && g.lang == gates.Go:
+	case gate.Pass == gates.Tests && gate.Format == gates.FormatGoTest:
 		r.judgeTests(g, base, out, o)
 	case gate.Pass == gates.Coverage:
 		r.judgeCoverage(g, base, exit, out, profile, o)
