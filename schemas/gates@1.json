@@ -111,7 +111,10 @@
                       "go-test-json",
                       "go-cover",
                       "lint-lines",
-                      "gosec"
+                      "gosec",
+                      "junit",
+                      "jest-json",
+                      "lcov"
                     ]
                   },
                   "when": {

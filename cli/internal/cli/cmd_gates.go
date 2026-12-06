@@ -457,10 +457,10 @@ func (r *runCtx) judgeOutput(g gateTask, base *gateBaseline, gate gates.Gate, ex
 		o.Status, o.Summary, o.Details = gates.Fail, "the formatter wants to change files", tail(out)
 	case gate.Pass == gates.NewFindings:
 		r.judgeLint(g, base, out, o)
-	case gate.Pass == gates.Tests && gate.Format == gates.FormatGoTest:
-		r.judgeTests(g, base, out, o)
+	case gate.Pass == gates.Tests && gate.Format != gates.FormatExit:
+		r.judgeTests(g, base, gate, out, profile, o)
 	case gate.Pass == gates.Coverage:
-		r.judgeCoverage(g, base, exit, out, profile, o)
+		r.judgeCoverage(g, base, gate, exit, out, profile, o)
 	case gate.Pass == gates.Security:
 		r.judgeSecurity(g, base, out, o)
 	case exit != 0:
@@ -485,9 +485,16 @@ func (r *runCtx) judgeLint(g gateTask, base *gateBaseline, out string, o *gateOu
 	}
 }
 
-func (r *runCtx) judgeTests(g gateTask, base *gateBaseline, out string, o *gateOutcome) {
-	v := gates.CompareTests(base.Tests, gates.ParseGoTest(out))
-	v.Regressed = r.dropBaseFlaky(g, base, v.Regressed, o)
+func (r *runCtx) judgeTests(g gateTask, base *gateBaseline, gate gates.Gate, out, profile string, o *gateOutcome) {
+	now, err := readTests(gate.Format, g.dir, out, profile)
+	if err != nil {
+		o.Status, o.Summary, o.Details = gates.Fail, err.Error(), tail(out)
+		return
+	}
+	v := gates.CompareTests(base.Tests, now)
+	if gate.Format == gates.FormatGoTest { // other runners' single-test re-run comes with their gates (M5.5 task 7)
+		v.Regressed = r.dropBaseFlaky(g, base, v.Regressed, o)
+	}
 	if v.Green() {
 		return
 	}

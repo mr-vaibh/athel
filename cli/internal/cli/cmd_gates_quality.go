@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,25 +45,57 @@ func (b *gateBaseline) record(gate gates.Gate, g gateTask, exit int, out, profil
 	case gates.NewFindings:
 		b.Lint = out
 	case gates.Tests:
-		if gate.Format == gates.FormatGoTest {
-			b.Tests = gates.ParseGoTest(out)
+		if gate.Format != gates.FormatExit {
+			b.Tests, _ = readTests(gate.Format, g.dir, out, profile) // unreadable on base: every failure counts later
 		}
 	case gates.Security:
 		b.Security = gates.GosecLines(out)
 	case gates.Coverage:
-		if p, err := readProfile(g.dir, profile); err == nil {
+		if p, err := readProfile(g.dir, profile, gate.Format); err == nil {
 			total := p.Total()
 			b.Coverage = &total
 		}
 	}
 }
 
-func readProfile(dir, file string) (gates.Profile, error) {
-	text, err := os.ReadFile(file) //nolint:gosec // the profile file withProfile made
+func readProfile(dir, file, format string) (gates.Profile, error) {
+	text, err := os.ReadFile(file) //nolint:gosec // the report file withProfile made
 	if err != nil {
 		return gates.Profile{}, err
 	}
+	if format == gates.FormatLCOV {
+		return gates.ParseLCOV(string(text), realDir(dir))
+	}
 	return gates.ParseProfile(string(text), goModule(dir))
+}
+
+// readTests reads a unit gate's per-test results in its format: from the report file the
+// command wrote at the placeholder, or from its output when it has none.
+func readTests(format, dir, out, file string) (gates.TestRun, error) {
+	if format == gates.FormatGoTest {
+		return gates.ParseGoTest(out), nil
+	}
+	text := out
+	if file != "" {
+		b, err := os.ReadFile(file) //nolint:gosec // the report file withProfile made
+		if err != nil {
+			return gates.TestRun{}, errors.New("the test report was not written: " + err.Error())
+		}
+		text = string(b)
+	}
+	if format == gates.FormatJUnit {
+		return gates.ParseJUnit(text, realDir(dir))
+	}
+	return gates.ParseJestJSON(text, realDir(dir))
+}
+
+// realDir is dir with symbolic links resolved: test tools report the paths the operating system
+// gives them (macOS's /var is /private/var), and the reports are matched against it.
+func realDir(dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return real
+	}
+	return dir
 }
 
 // goModule is the module path in dir's go.mod, or "".
@@ -83,8 +116,8 @@ func goModule(dir string) string {
 
 // judgeCoverage: changed lines at least 90% covered, and the total no more than 0.5 points
 // below the baseline's.
-func (r *runCtx) judgeCoverage(g gateTask, base *gateBaseline, exit int, out, profile string, o *gateOutcome) {
-	p, err := readProfile(g.dir, profile)
+func (r *runCtx) judgeCoverage(g gateTask, base *gateBaseline, gate gates.Gate, exit int, out, profile string, o *gateOutcome) {
+	p, err := readProfile(g.dir, profile, gate.Format)
 	if exit != 0 || err != nil {
 		o.Status, o.Summary, o.Details = gates.Fail, "the tests did not run to a coverage profile", tail(out)
 		return

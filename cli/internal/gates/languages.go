@@ -13,6 +13,9 @@ const (
 	FormatGoCover   = "go-cover"     // a Go cover profile at the profile placeholder
 	FormatLintLines = "lint-lines"   // one finding per line, `path:line[:col]: message`
 	FormatGosec     = "gosec"        // golangci-lint's gosec lines
+	FormatJUnit     = "junit"        // a JUnit XML report: per-test results
+	FormatJestJSON  = "jest-json"    // Jest's --json report: per-test results
+	FormatLCOV      = "lcov"         // an lcov tracefile: line coverage
 )
 
 // formatsFor are the formats each pass criterion can judge.
@@ -20,8 +23,8 @@ var formatsFor = map[string][]string{
 	NoOutput:    {FormatExit},
 	ExitZero:    {FormatExit},
 	NewFindings: {FormatLintLines},
-	Tests:       {FormatGoTest, FormatExit},
-	Coverage:    {FormatGoCover},
+	Tests:       {FormatGoTest, FormatJUnit, FormatJestJSON, FormatExit},
+	Coverage:    {FormatGoCover, FormatLCOV},
 	Security:    {FormatGosec},
 }
 

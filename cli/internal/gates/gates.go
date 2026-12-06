@@ -47,7 +47,8 @@ const (
 	Waived  = "waived"
 )
 
-// ProfilePlaceholder in a coverage command is replaced by the profile file the CLI reads.
+// ProfilePlaceholder in a command is replaced by the report file the CLI reads afterwards: a
+// coverage profile or tracefile, or a test report (JUnit, Jest JSON).
 const ProfilePlaceholder = "{profile}"
 
 // Who may waive a gate (doc 06 table; waivers come in M4 task 09).
