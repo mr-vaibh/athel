@@ -19,6 +19,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # The fixture's TypeScript and Python services (M5.5): their gates run the repos' own tools,
+      # installed from their lockfiles from npm and PyPI (ADR 045).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: build
         run: go build ./...
       - name: vet

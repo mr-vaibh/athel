@@ -16,7 +16,7 @@ import (
 )
 
 // Services are the fixture's repositories, in build order.
-var Services = []string{"gateway", "notifications", "orders", "payments", "users"}
+var Services = []string{"gateway", "loyalty", "notifications", "orders", "payments", "users"}
 
 // NotCloned are repositories the developer has no local clone of; their code is reachable only
 // through GitHub search or Athel's cache (trap: a consumer only in another repo).

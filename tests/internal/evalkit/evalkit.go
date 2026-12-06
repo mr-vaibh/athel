@@ -89,13 +89,18 @@ func (s Settings) Selected(id string) bool {
 type Tools struct {
 	Athel, Shopctl, Shopmcp, Git, Claude string
 	Repo                                 string
-	// Toolchain are the Go tools the build evals' developer and gates run (M4): go, gofmt and,
-	// when installed, golangci-lint and govulncheck. They are local tools, not cloud CLIs.
+	// Toolchain are the tools the build evals' developer and gates run: go, gofmt and, when
+	// installed, golangci-lint and govulncheck (M4); node, npm and python3 for the TypeScript and
+	// Python repos (M5.5). They are local tools, not cloud CLIs.
 	Toolchain []string
 }
 
 // toolchain are the Go tools linked onto the session PATH; go is required, the others optional.
 var toolchain = []string{"go", "gofmt", "golangci-lint", "govulncheck"}
+
+// runtimes are the other languages' tools linked onto the session PATH when this machine has
+// them; each repo's own tools come from its locked dependencies (ADR 045).
+var runtimes = []string{"node", "npm", "python3"}
 
 // goInstallDir is where `go install` puts tools (GOBIN, else GOPATH/bin), which need not be on
 // PATH: govulncheck lives there (M5 full eval 3 ran without it, so dependency audits stopped).
@@ -158,6 +163,11 @@ func BuildTools(repo, dir string) (Tools, error) {
 	installed := goInstallDir(goPath)
 	for _, name := range toolchain {
 		if p := findTool(installed, name); p != "" {
+			tl.Toolchain = append(tl.Toolchain, p)
+		}
+	}
+	for _, name := range runtimes {
+		if p, err := exec.LookPath(name); err == nil {
 			tl.Toolchain = append(tl.Toolchain, p)
 		}
 	}

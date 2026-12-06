@@ -42,8 +42,8 @@ func TestSandbox(t *testing.T) {
 			} `json:"repos"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(out, &idx); err != nil || len(idx.Data.Repos) != 4 {
-		t.Fatalf("the index holds the four cloned services: %v %s", err, out)
+	if err := json.Unmarshal(out, &idx); err != nil || len(idx.Data.Repos) != 5 {
+		t.Fatalf("the index holds the five cloned services: %v %s", err, out)
 	}
 	checkClones(t, sb)
 	for _, name := range FakeCLIs {
