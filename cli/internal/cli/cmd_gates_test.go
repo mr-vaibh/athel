@@ -420,6 +420,87 @@ func TestGateLanguagesFromConfig(t *testing.T) {
 	}
 }
 
+// TestUnitGateReports (M5.5-plan task 4): a runner's JUnit report and lcov tracefile are judged
+// against the baseline exactly as Go's results are: a regressed and a deleted test fail the unit
+// gate, uncovered changed lines fail coverage, and a report that was not written is never green.
+func TestUnitGateReports(t *testing.T) {
+	h, tree := goGates(t)
+	bin := t.TempDir()
+	node := `#!/bin/sh
+dest=""
+for a in "$@"; do case "$a" in --test-reporter-destination=*) dest="${a#*=}" ;; esac; done
+[ -f src/noreport ] && exit 0
+if [ "$1" = "--test" ]; then
+  a='<testcase name="adds" classname="t" file="'"$PWD"'/test/a.test.js"/>'
+  [ -f src/regress ] && a='<testcase name="adds" classname="t" file="'"$PWD"'/test/a.test.js"><failure/></testcase>'
+  b='<testcase name="rounds" classname="t" file="'"$PWD"'/test/a.test.js"/>'
+  [ -f src/deleted ] && b=''
+  printf '<testsuites><testsuite name="math">%s%s</testsuite></testsuites>' "$a" "$b" > "$dest"
+  exit 0
+fi
+hit=1; [ -f src/uncovered ] && hit=0
+printf 'SF:%s/src/cover.go
+DA:1,1
+DA:2,%s
+DA:3,%s
+end_of_record
+' "$PWD" "$hit" "$hit" > "$dest"
+`
+	if err := os.WriteFile(filepath.Join(bin, "node"), []byte(node), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.env["PATH"] = bin + string(os.PathListSeparator) + h.env["PATH"]
+	cfg := "schema: athel/gates@1\nlanguages:\n  - id: go\n    gates:\n" +
+		"      unit: [{command: [node, --test, --test-reporter=junit, '--test-reporter-destination={profile}'], format: junit}]\n" +
+		"      coverage: [{command: [node, cov, '--test-reporter-destination={profile}'], format: lcov}]\n"
+	if err := os.WriteFile(filepath.Join(h.root, ".athel", "config", "gates.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := h.mustOK("gate", "baseline", "CHG-001", "T-01")["baseline"].(map[string]any)
+	if b["tests"].(map[string]any)["tests"].(map[string]any)["test/a.test.js math/rounds"] != "pass" || b["coverage"] != 100.0 {
+		t.Fatalf("the baseline reads the reports: %v", b)
+	}
+	if out, err := commit(t, h, tree, "src/cover.go", "package src\n\nvar X = 1\n", goodMsg); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01") // review has no round here: only unit and coverage matter
+	if u, c := lastStatus(t, h, "unit"), lastStatus(t, h, "coverage"); u != "pass" || c != "pass" {
+		t.Fatalf("passing reports pass: unit %s, coverage %s", u, c)
+	}
+	for _, tc := range []struct{ file, want string }{
+		{"src/regress", "regressed: test/a.test.js math/adds"},
+		{"src/deleted", "deleted: test/a.test.js math/rounds"},
+		{"src/noreport", "the test report was not written"},
+		{"src/uncovered", "changed lines 33.3% covered (1 of 3)"},
+	} {
+		if out, err := commit(t, h, tree, tc.file, "x\n", goodMsg); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		_, env := h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01")
+		if !strings.Contains(asJSON(t, h.mustOK("gate", "show", "CHG-001", "T-01")), tc.want) {
+			t.Errorf("%s: lacks %q: %v", tc.file, tc.want, env)
+		}
+		if out, err := exec.Command("git", "-C", tree, "rm", "-q", tc.file).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		if out, err := exec.Command("git", "-C", tree, "-c", "user.name=A", "-c", "user.email=a@example.invalid", "commit", "-q", "-m", "test(src): drop marker", "--trailer", "Athel-Change: CHG-001", "--trailer", "Athel-Task: T-01").CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+}
+
+// lastStatus is a gate's status in the task's latest gate run.
+func lastStatus(t *testing.T, h *harness, gate string) string {
+	t.Helper()
+	runs := h.mustOK("gate", "show", "CHG-001", "T-01")["runs"].([]any)
+	for _, r := range runs[len(runs)-1].(map[string]any)["results"].([]any) {
+		if res := r.(map[string]any); res["gate"] == gate {
+			return res["status"].(string)
+		}
+	}
+	return ""
+}
+
 func TestRepoFacts(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "node_modules", ".bin"), 0o700); err != nil {
