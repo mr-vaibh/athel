@@ -44,7 +44,7 @@ func (b *gateBaseline) record(gate gates.Gate, g gateTask, exit int, out, profil
 	case gates.NewFindings:
 		b.Lint = out
 	case gates.Tests:
-		if g.lang == gates.Go {
+		if gate.Format == gates.FormatGoTest {
 			b.Tests = gates.ParseGoTest(out)
 		}
 	case gates.Security:

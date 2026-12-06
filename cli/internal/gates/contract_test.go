@@ -37,7 +37,7 @@ func TestMissingACs(t *testing.T) {
 }
 
 func TestOverride(t *testing.T) {
-	base := Defaults(Go, nil)
+	base := Builtin().Defaults(Go, Repo{})
 	got, err := Override(base, []Gate{
 		{ID: "lint", Command: []string{"make", "lint"}},
 		{ID: "integration", Stage: Full, Pass: ExitZero, Waivable: Human, Command: []string{"make", "integration"}},

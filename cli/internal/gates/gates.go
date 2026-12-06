@@ -66,7 +66,8 @@ type Gate struct {
 	Pass     string   `yaml:"pass" json:"pass"`
 	Waivable string   `yaml:"waivable" json:"waivable"`
 	Command  []string `yaml:"command" json:"command"`
-	Builtin  bool     `yaml:"builtin" json:"builtin"` // computed by the CLI itself, with no command
+	Format   string   `yaml:"format,omitempty" json:"format,omitempty"` // how its output is read (languages.go)
+	Builtin  bool     `yaml:"builtin" json:"builtin"`                   // computed by the CLI itself, with no command
 }
 
 // Available reports whether the gate can run at all.
@@ -89,51 +90,6 @@ var defaultGates = []Gate{
 	{ID: "performance", Stage: Full, Pass: Performance, Waivable: Human},
 	{ID: "migration", Stage: Full, Pass: Migration, Waivable: Never, Builtin: true},
 	{ID: "review", Stage: Full, Pass: Review, Waivable: Never, Builtin: true},
-}
-
-// goCommands are the built-in Go gate commands. golangci-lint may run in several worktrees at once,
-// which it refuses unless asked.
-var goCommands = map[string][]string{
-	"format":        {"gofmt", "-l", "."},
-	"lint":          {"golangci-lint", "run", "--allow-parallel-runners", "./..."},
-	"build":         {"go", "build", "./..."},
-	"types":         {"go", "vet", "./..."},
-	"unit":          {"go", "test", "-json", "-count=1", "./..."},
-	"coverage":      {"go", "test", "-count=1", "-coverprofile=" + ProfilePlaceholder, "./..."},
-	"security-scan": {"golangci-lint", "run", "--allow-parallel-runners", "--enable-only", "gosec", "./..."},
-}
-
-// nodeScripts are the package.json scripts a Node repo's gates run.
-var nodeScripts = map[string]string{"format": "format:check", "lint": "lint", "build": "build", "types": "typecheck", "unit": "test"}
-
-// Defaults are the gates of a repo in lang. A Node gate runs its package.json script and is
-// unavailable without one; a repo in a language Athel has no defaults for has none available.
-func Defaults(lang string, scripts map[string]bool) []Gate {
-	out := make([]Gate, 0, len(defaultGates))
-	for _, g := range defaultGates {
-		switch lang {
-		case Go:
-			g.Command = goCommands[g.ID]
-			g.Builtin = g.Builtin || g.Pass == Complexity || g.Pass == Mutation || g.Pass == Performance
-		case Node:
-			if s := nodeScripts[g.ID]; scripts[s] {
-				g.Command = []string{"npm", "run", "--silent", s}
-			}
-		}
-		out = append(out, g)
-	}
-	return out
-}
-
-// Detect is a repo's language from its top-level files.
-func Detect(files []string) string {
-	switch {
-	case slices.Contains(files, "go.mod"):
-		return Go
-	case slices.Contains(files, "package.json"):
-		return Node
-	}
-	return ""
 }
 
 // finding is a linter line "path:line[:col]: message"; the position is dropped so a finding

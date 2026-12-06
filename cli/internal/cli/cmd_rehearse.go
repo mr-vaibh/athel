@@ -249,12 +249,6 @@ func (r *runCtx) buildState(dir string, repos map[string]rehearsalRepo, merged [
 // stateGates runs a merged repo's build and unit gates in its rehearsal folder.
 func (r *runCtx) stateGates(s *state.Store, c *state.Change, name, dir string) []verifyCheck {
 	g := gateTask{s: s, c: c, task: plan.Task{Repo: name}, dir: dir}
-	files, _ := os.ReadDir(dir)
-	var top []string
-	for _, f := range files {
-		top = append(top, f.Name())
-	}
-	g.lang = gates.Detect(top)
 	list, err := r.gateList(g)
 	if err != nil {
 		return []verifyCheck{{Repo: name, Gate: "gates.yaml", Status: "unavailable", Tail: []string{err.Error()}}}
