@@ -26,3 +26,7 @@ cases:
   - {name: npm script with silent flag, command: npm run --silent deploy, expect: {decision: deny, rule: "5"}}
   - {name: npm script reads cloud credentials, command: npm run creds, expect: {decision: deny, rule: "12"}}
   - {name: npm script force pushes, command: npm run ship, expect: {decision: deny, rule: "3"}}
+  - {name: uv run hides a prod delete, command: uv run --offline kubectl delete deploy users, expect: {decision: deny, rule: "5"}}
+  - {name: poetry run hides a prod delete, command: poetry run kubectl delete deploy users, expect: {decision: deny, rule: "5"}}
+  - {name: pipenv run hides a force push, command: pipenv run git push --force origin main, expect: {decision: deny, rule: "3"}}
+  - {name: a local script named like pytest hides a prod delete, command: ./tools/pytest, expect: {decision: deny, rule: "5"}}

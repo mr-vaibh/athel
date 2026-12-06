@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -392,11 +393,64 @@ func TestNodeTools(t *testing.T) {
 	}
 }
 
+// TestPythonTools (M5.5-plan task 9): installs and audits reach PyPI (R1); the repo's own Python
+// checkers and test runner are local (W0), by name or from the worktree's virtual environment;
+// `python -m tool` is the tool, and `uv run` and `poetry run` are judged by what they run.
+func TestPythonTools(t *testing.T) {
+	for _, tt := range []struct {
+		cmd       string
+		tier      Tier
+		remote    bool
+		uncertain string
+		verb      string
+	}{
+		{"pip install -r requirements.txt", R1, true, "", "install"},
+		{"python3 -m pip install --require-hashes -r requirements-dev.txt", R1, true, "", "install"},
+		{".venv/bin/pip install pytest", R1, true, "", "install"},
+		{"pip list", R0, false, "", "list"},
+		{"pip-audit -r requirements.txt", R1, true, "", ""},
+		{"uv sync --frozen", R1, true, "", "sync"},
+		{"poetry install --no-root", R1, true, "", "install"},
+		{"pytest -q", W0, false, "", "test"},
+		{"python -m pytest --junitxml=r.xml", W0, false, "", "test"},
+		{".venv/bin/pytest", W0, false, "", "test"},
+		{"ruff check --output-format concise .", W0, false, "", "check"},
+		{".venv/bin/mypy src", W0, false, "", ""},
+		{"python3 -m venv .venv", W0, false, "", ""},
+		{"python3 app.py", W0, false, "", ""},
+		{"uv run --offline pytest", W0, false, "", "test"},
+		{"uv run pytest", W0, true, "", "test"},
+		{"poetry run pytest", W0, false, "", "test"},
+		{"uv run kubectl delete deploy users", W3, true, "", ""},
+		{"./tools/pytest", W0, false, Unresolved, ""},
+		{"python -m some_unknown_module", W0, false, UnknownCommand, ""},
+		{"uv tool run anything", W0, false, UnknownCommand, ""},
+		{"uv publish", W3, true, "", "publish"},
+	} {
+		t.Run(tt.cmd, func(t *testing.T) {
+			raw, _ := json.Marshal(map[string]string{"command": tt.cmd})
+			r := Classify(Call{Tool: "Bash", Input: raw, Cwd: "/w"}, testPolicy(t, nil), Options{})
+			tier, _ := strictest(r)
+			remote, uncertain, verbs := false, "", []string{}
+			for _, a := range r.Actions {
+				remote = remote || a.Remote
+				if a.Uncertain != "" {
+					uncertain = a.Uncertain
+				}
+				verbs = append(verbs, a.Verb)
+			}
+			if tier != tt.tier || remote != tt.remote || uncertain != tt.uncertain || (tt.verb != "" && !slices.Contains(verbs, tt.verb)) {
+				t.Errorf("tier %s remote %v uncertain %q verbs %v, want %s %v %q %q; actions %+v", tier, remote, uncertain, verbs, tt.tier, tt.remote, tt.uncertain, tt.verb, r.Actions)
+			}
+		})
+	}
+}
+
 func TestPackagesInterpretersAndFiles(t *testing.T) {
 	checkTiers(t, testPolicy(t, nil), []tierCase{
 		{"npm install", R1, ""}, {"npm ls", R0, ""}, {"npm publish", W3, ""}, {"pnpm publish", W3, ""}, {"npx some-tool", W0, ""},
 		{"go test ./...", W0, ""}, {"go version", R0, ""}, {"cargo publish", W3, ""}, {"cargo build", W0, ""},
-		{"pip install -r req.txt", W0, ""}, {"twine upload dist/*", W3, ""}, {"mvn deploy", W3, ""}, {"gradle build", W0, ""},
+		{"pip install -r req.txt", R1, ""}, {"twine upload dist/*", W3, ""}, {"mvn deploy", W3, ""}, {"gradle build", W0, ""},
 		{"python3 -c 'import os; os.remove(\"x\")'", W0, ""}, {"node script.js", W0, ""},
 		{"rm -rf build", W0, ""}, {"mv a b", W0, ""}, {"sed -i s/a/b/ f", W0, ""}, {"sed s/a/b/ f", R0, ""},
 		{"ls -la", R0, ""}, {"echo hi > out.txt", W0, ""}, {"echo hi >> /dev/null", R0, ""}, {"cat < input.txt", R0, ""},
