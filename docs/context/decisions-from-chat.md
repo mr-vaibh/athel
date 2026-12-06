@@ -98,3 +98,4 @@ Never edit or delete past entries; add a new entry that supersedes an old one in
 | 2026-12-06 | Which test runner do the company's TS services use? | "Jest, Vitest, node:test, not sure": support all three, eval Jest first | M5.5-plan §8 Q3 |
 | 2026-12-06 | M5.5 eval budget | "Smoke only for now": about $10–15; full run decided later | M5.5-plan §8 Q4 |
 | 2026-12-06 | (context) Owner: "no - not yet, let's build this … we've been building this for more than 1 month … continue" | Keep building; M5.5 work starts while M5's full 6 runs | journal entry 52 |
+| 2026-12-06 | Owner: "At least you should have picked Python and JavaScript … Why we have built this tool only for Go … That wasn't our plan." Add Python to M5.5? | "Yes, add Python to M5.5 (Recommended)": same checks through ruff, mypy, pytest, coverage, pip-audit; PyPI access like npm's; a Python service in the fixture | M5.5-plan "Python added" |
