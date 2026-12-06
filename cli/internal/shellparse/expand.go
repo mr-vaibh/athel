@@ -73,6 +73,8 @@ func (w *walker) expandRunner(c Command, name, base string) {
 		w.make(c)
 	case packageManagers[base]:
 		w.packageScript(c, base)
+	case isEnvRun(base, c):
+		w.envRunner(c, base+" run")
 	case isScriptPath(name) && w.script(c.Args[0], ""):
 	default:
 		w.record(c)
