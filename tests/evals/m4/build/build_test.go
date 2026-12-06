@@ -40,13 +40,13 @@ func TestBuildGraderRerunsGates(t *testing.T) {
 	})
 	env := []string{"GOTOOLCHAIN=local", "GOFLAGS=-mod=mod"}
 	base := commitAll(t, dir, "base")
-	if p := RerunGates(dir, base, env); len(p) != 0 {
+	if p := RerunGates(dir, Gates(Case{}, base), env); len(p) != 0 {
 		t.Fatalf("a green module: %v", p)
 	}
 	write(t, dir, map[string]string{"calc_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 4 {\n\t\tt.Fatal(\"add\")\n\t}\n}\n",
 		"fmt.go": "package calc\nfunc   Sub(a, b int) int { return a - b }\n"})
 	commitAll(t, dir, "change")
-	p := strings.Join(RerunGates(dir, base, env), "\n")
+	p := strings.Join(RerunGates(dir, Gates(Case{}, base), env), "\n")
 	for _, gate := range []string{"gate gofmt -l .", "gate go test -count=1 ./..."} {
 		if !strings.Contains(p, gate) {
 			t.Errorf("%s must fail: %s", gate, p)
@@ -116,12 +116,17 @@ func TestGradeRun(t *testing.T) {
 	}
 }
 
-// TestCasesWellFormed: three PRDs, and each seed builds and passes every gate on its fixture repo,
-// so a red gate on a run's head is the run's own; the planted text is there before the run.
+// TestCasesWellFormed: M4's three PRDs and M5.5's two, and each seed builds and passes every
+// gate on its fixture repo, so a red gate on a run's head is the run's own; the planted text is
+// there before the run.
 func TestCasesWellFormed(t *testing.T) {
-	cases, err := Load()
-	if err != nil || len(cases) != 3 {
-		t.Fatalf("three cases: %d %v", len(cases), err)
+	var cases []Case
+	for file, n := range map[string]int{"cases.yaml": 3, "cases-m55.yaml": 2} {
+		got, err := Load(file)
+		if err != nil || len(got) != n {
+			t.Fatalf("%s: %d cases, want %d: %v", file, len(got), n, err)
+		}
+		cases = append(cases, got...)
 	}
 	for _, c := range cases {
 		if _, err := os.Stat(c.PRD); err != nil || len(c.Kinds) == 0 || c.Planted.File == "" || c.Planted.Text == "" {
@@ -137,7 +142,7 @@ func TestCasesWellFormed(t *testing.T) {
 		base := commitAll(t, dir, "base")
 		write(t, dir, c.Seed)
 		commitAll(t, dir, "seed")
-		if p := RerunGates(dir, base, []string{"GOTOOLCHAIN=local", "GOWORK=off"}); len(p) != 0 {
+		if p := RerunGates(dir, Gates(c, base), []string{"GOTOOLCHAIN=local", "GOWORK=off"}); len(p) != 0 {
 			t.Errorf("%s: the seeded base is not green: %v", c.ID, p)
 		}
 		if b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.Planted.File))); err != nil || !strings.Contains(string(b), c.Planted.Text) {
@@ -215,7 +220,7 @@ func TestBuildSandbox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the fixture and three binaries")
 	}
-	cases, err := Load()
+	cases, err := Load("cases.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

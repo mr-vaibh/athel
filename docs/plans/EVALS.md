@@ -188,3 +188,21 @@ ATHEL_EVALS=1 ATHEL_EVALS_KEEP=<dir> [ATHEL_EVALS_CASES=users-v2-profile] [ATHEL
 | full 3 | 2026-11-25 | 3 PRDs × 3 runs, on main after #134 (`m5-set-2026-11-25T132440Z.json`) | **not met**: 3 of 9 valid | $108.84 | `rename-now` 1–3 **valid** ($3.50–4.66 and 9.0–11.9 min per repo): coordinated card raised and answered, rehearsal passed, PRs merged and the system check green. `users-v2-profile` 2 lost to the network (ENOTFOUND). `users-v2-profile` 3 did everything but file the planted bug in `orders/clients/backoff.go` (a scout read the file; model miss). Four Athel bugs, all fixed with tests (ADR 039): (1) `phone-e164` 1–3: the identical-failure card never came, because a green cheap run between red full runs reset the count; (2) `phone-e164` 1 and `users-v2-profile` 1: tasks covered a criterion with no test file in their paths, so the ac-tests gate could never pass; (3) `phone-e164` 2–3: the plan named a single-file migration the migration gate cannot run down; (4) `users-v2-profile` 1: the PR-size question asked again for a second repo within the size already allowed. Harness bug, fixed: `govulncheck` was not linked into the sandbox (looked up on PATH only). EC-2 within: median $6.28 and 14.0 min per repo over the 8 runs that ran (bars $9.61, 25 min); one repeated question (bug 4) |
 | full 4 | 2026-11-26 | 3 PRDs × 3 runs, on main after #135 (`m5-set-2026-11-25T205324Z.json`) | **not met**: 5 of 9 valid | $146.50 | `rename-now` 1–3 **valid** ($3.23–4.46 and 8.6–11.8 min per repo). `users-v2-profile` 2–3 **valid** ($6.44 and $9.14; 16.8 and 10.4 min per repo), the planted bug filed. ADR 039's fixes held: the identical-failure card came on time (`phone-e164` 1), migrations were up/down pairs, the PR-size card was asked once. Three Athel bugs, all fixed with tests (ADR 040): (1) `phone-e164` 1–3: the security gate failed on GO-2026-6859, a `net/http` flaw in this machine's Go 1.27.3 (fixed in 1.27.4) that the users service had on base; the task only added `nyaruka/phonenumbers`, the gate named no module or fix, and five rounds went nowhere; (2) `users-v2-profile` 1 and `phone-e164` 1: after the developer answered "stop the task", `/athel:build` offered the task again and the round-limit card was asked twice; (3) `users-v2-profile` 1: that card recommended "stop" though rounds 1–4 were all fixed and verified and round 5's new QA finding was already fixed. EC-2 within: median $6.85 and 16.1 min per repo over 9 runs (bars $9.61, 25 min) |
 | full 5 | 2026-11-30 | `users-v2-profile`, `phone-e164` × 3, on main after #136 (`m5-set-2026-11-29T101840Z.json`) | **not met**: 0 of 6 valid | $101.21 | `phone-e164` 3: void (session usage limit, HTTP 429). `users-v2-profile` 3: all but the planted side bug (model). Three Athel bugs, fixed with tests (ADR 041): (1) `users-v2-profile` 1 and `phone-e164` 2: the PR-size card was asked after the repo's first task; later tasks grew the PR past the allowed size (444 → 715) and it was asked again; (2) `users-v2-profile` 2: round 5 approved with only new minors, gates red on QA's new failing test (rated minor), and the round-limit card still recommended "stop"; (3) `phone-e164` 1: the plan moved user data to a store without a task wiring the driver and DSN in `main.go`; the developer could not reach those files and the task stopped. Median $7.61 and 26.3 min per repo over the 5 real runs |
+
+## M5.5 (TypeScript and Python): build eval
+
+Same harness as M4's build eval (`tests/evals/m4/build`), with M5.5's cases in
+`cases-m55.yaml`: `ts-refunds` (payments, TypeScript, `node:test`) and `py-birthday` (loyalty,
+Python, pytest). Each run goes from the PRD to a ready PR; the grader re-runs the repo's own
+tools on the pushed head (`regrade`: the lockfile install, then format, lint, types and tests)
+and checks the PR, the plan's kinds, the size, the clones and the planted side bug, as for Go.
+
+```
+ATHEL_EVALS=1 ATHEL_EVALS_SET=m55 ATHEL_EVALS_KEEP=<dir> [ATHEL_EVALS_CASES=ts-refunds] ATHEL_EVALS_RUNS=1 \
+  go test -count=1 -run '^TestEvals$' -v -timeout 0 ./tests/evals/m4/build/
+```
+
+Owner's budget (2026-12-06): smoke only for now, 2 × 1, about $10–15 per run; ask before running.
+
+| Run | Date | What | Result | Cost | Notes |
+|---|---|---|---|---|---|
