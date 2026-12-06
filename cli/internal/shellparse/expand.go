@@ -94,7 +94,12 @@ func isScriptPath(name string) bool {
 	// A package manager's executables (pnpm writes shell wrappers there) are judged by the tool
 	// they name, like a system binary; the classifier trusts only the tools it knows (ADR 042).
 	dir := strings.TrimPrefix(path.Dir(name), "./")
-	return dir != "node_modules/.bin" && dir != ".venv/bin" && dir != "venv/bin"
+	for _, tools := range []string{"node_modules/.bin", ".venv/bin", "venv/bin"} {
+		if dir == tools || strings.HasSuffix(dir, "/"+tools) {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *walker) defineAliases(c Command) {

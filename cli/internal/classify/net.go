@@ -146,7 +146,11 @@ func nodeToolPath(name string) bool {
 		return false
 	}
 	rel := strings.TrimPrefix(name, "./")
-	return !strings.Contains(name, "/") || slices.ContainsFunc(toolDirs, func(d string) bool { return rel == d+base })
+	// relative to the worktree (a gate) or the worktree's own folder named in full (an agent's
+	// shell starts at the workspace root and cannot change folder)
+	return !strings.Contains(name, "/") || slices.ContainsFunc(toolDirs, func(d string) bool {
+		return rel == d+base || strings.HasSuffix(rel, "/"+d+base)
+	})
 }
 
 var genericPublish = pkgRule{publish: []string{"publish", "deploy", "push", "upload", "release"}}

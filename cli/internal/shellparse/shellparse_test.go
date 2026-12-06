@@ -234,6 +234,7 @@ func TestScriptsAndMake(t *testing.T) {
 		{src: "make $T", want: []string{"make ?"}},
 		{src: "node_modules/.bin/eslint .", want: []string{"node_modules/.bin/eslint ."}},
 		{src: "./.venv/bin/pytest -q", want: []string{"./.venv/bin/pytest -q"}},
+		{src: "/ws/repos/a@C/node_modules/.bin/jest", want: []string{"/ws/repos/a@C/node_modules/.bin/jest"}},
 	}, Options{ReadFile: fs})
 	check(t, []tc{
 		{src: "./deploy.sh", want: []string{"./deploy.sh"}},

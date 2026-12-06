@@ -414,6 +414,8 @@ func TestPythonTools(t *testing.T) {
 		{"pytest -q", W0, false, "", "test"},
 		{"python -m pytest --junitxml=r.xml", W0, false, "", "test"},
 		{".venv/bin/pytest", W0, false, "", "test"},
+		{"/ws/repos/loyalty@CHG-001/.venv/bin/pytest /ws/repos/loyalty@CHG-001", W0, false, "", "test"},
+		{"/ws/repos/x/tools/pytest", W0, false, Unresolved, ""},
 		{"ruff check --output-format concise .", W0, false, "", "check"},
 		{".venv/bin/mypy src", W0, false, "", ""},
 		{"python3 -m venv .venv", W0, false, "", ""},
