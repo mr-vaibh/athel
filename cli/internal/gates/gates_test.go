@@ -226,10 +226,47 @@ func TestNodeGateCommands(t *testing.T) {
 		{"an unknown runner: the script", Repo{Scripts: set("test"), ScriptBodies: map[string]string{"test": "mocha"}}, "unit", "npm run --silent test [exit]"},
 		{"an unknown runner: no coverage", Repo{Scripts: set("test"), ScriptBodies: map[string]string{"test": "mocha"}}, "coverage", ""},
 		{"the lint script", Repo{Scripts: set("lint")}, "lint", "npm run --silent lint [lint-lines]"},
+		{"no security plugin, no SAST", Repo{Bins: set("eslint")}, "security-scan", ""},
 	} {
 		if got := cmds(tc.repo)[tc.gate]; got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestSecurityAndAudit (M5.5-plan task 8): the SAST command is the repo's ESLint with the security
+// rules when the plugin is installed; each language has its own dependency audit.
+func TestSecurityAndAudit(t *testing.T) {
+	r := Repo{Bins: map[string]bool{"eslint": true}, Deps: map[string]bool{"eslint-plugin-security": true}, Files: map[string]bool{"package-lock.json": true}}
+	sec := Builtin().Defaults(Node, r)[6]
+	cmd := strings.Join(sec.Command, " ")
+	if sec.ID != "security-scan" || sec.Format != FormatESLint || !strings.Contains(cmd, "--rule security/detect-child-process: error") || strings.Contains(cmd, "detect-object-injection") {
+		t.Errorf("node SAST: %+v", sec)
+	}
+	for _, tt := range []struct {
+		lang string
+		repo Repo
+		want string
+	}{
+		{Go, Repo{}, "govulncheck ./... [govulncheck]"},
+		{Node, r, "npm audit --json [npm-audit]"},
+		{Node, Repo{Files: map[string]bool{"yarn.lock": true}}, ""},
+		{"", Repo{}, ""},
+	} {
+		got := ""
+		if a, ok := Builtin().AuditFor(tt.lang, tt.repo); ok {
+			got = strings.Join(a.Command, " ") + " [" + a.Format + "]"
+		}
+		if got != tt.want {
+			t.Errorf("%s audit %q, want %q", tt.lang, got, tt.want)
+		}
+	}
+	if _, err := Builtin().With([]Language{{ID: "x", Audit: []Option{{Command: []string{"a"}, Format: FormatExit}}}}); err == nil {
+		t.Error("an audit's format must be an audit format")
+	}
+	own, err := Builtin().With([]Language{{ID: Node, Audit: []Option{{Command: []string{"pnpm", "audit", "--json"}, Format: FormatNpmAudit}}}})
+	if a, ok := own.AuditFor(Node, Repo{}); err != nil || !ok || a.Command[0] != "pnpm" {
+		t.Errorf("a configured audit replaces the built-in: %+v %v", a, err)
 	}
 }
 

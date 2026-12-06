@@ -490,7 +490,7 @@ func (r *runCtx) judgeOutput(g gateTask, base *gateBaseline, gate gates.Gate, ex
 	case gate.Pass == gates.Coverage:
 		r.judgeCoverage(g, base, gate, exit, out, profile, o)
 	case gate.Pass == gates.Security:
-		r.judgeSecurity(g, base, out, o)
+		r.judgeSecurity(g, base, gate, out, o)
 	case exit != 0:
 		o.Status, o.Summary, o.Details = gates.Fail, gate.ID+" exited "+strconv.Itoa(exit), tail(out)
 	}
@@ -600,9 +600,11 @@ func (r *runCtx) gateRefusal(dir string, argv []string) string {
 }
 
 func gateRefusal(pol *policy.Set, dir string, argv []string) string {
-	// govulncheck is the one gate command that may read the network: Go's vulnerability database
-	// (ADR 023 follow-up).
-	return refusal(pol, dir, argv, func(a classify.Action) bool { return a.Tool == "govulncheck" && a.Tier == classify.R1 })
+	// Dependency audits are the gate commands that may read the network: Go's vulnerability
+	// database (ADR 023 follow-up) and the package registries' advisories (owner's M5.5 Q1).
+	return refusal(pol, dir, argv, func(a classify.Action) bool {
+		return a.Tier == classify.R1 && (a.Tool == "govulncheck" || a.Tool == "pip-audit" || installers[a.Tool] && a.Verb == "audit")
+	})
 }
 
 // refusal is why argv may not run in dir, or "": anything forbidden, unknown, or above a local

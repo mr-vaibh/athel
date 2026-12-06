@@ -667,6 +667,68 @@ exit 1
 	}
 }
 
+// TestNodeSecurity (M5.5-plan task 8): eslint-plugin-security's findings and npm audit's
+// advisories are judged against the baseline: only new ones fail, each named with its package
+// and fix, and other ESLint rules are not the security gate's.
+func TestNodeSecurity(t *testing.T) {
+	h, tree := goGates(t)
+	eslint := `#!/bin/sh
+new=''; [ -f src/evil ] && new=',{"ruleId":"security/detect-child-process","line":7,"column":1,"message":"Found require(child_process)."}'
+printf '[{"filePath":"%s/main.go","messages":[{"ruleId":"security/detect-unsafe-regex","line":2,"column":1,"message":"Unsafe Regular Expression"},{"ruleId":"no-console","line":3,"column":1,"message":"console"}%s]}]' "$PWD" "$new"
+exit 1
+`
+	npm := `#!/bin/sh
+[ "$1" = audit ] || exit 2
+lodash=''; grep -q lodash-old package-lock.json && lodash=',"lodash":{"name":"lodash","range":"<4.17.21","via":[{"source":1,"url":"https://github.com/advisories/GHSA-35jh-r3h4-6jhm"}],"fixAvailable":{"name":"lodash","version":"4.17.21"}}'
+printf '{"vulnerabilities":{"minimist":{"name":"minimist","range":"<=0.2.3","via":[{"source":2,"url":"https://github.com/advisories/GHSA-xvch-5gv4-984h"}],"fixAvailable":true}%s}}' "$lodash"
+exit 1
+`
+	bin := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(tree, "node_modules", ".bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{filepath.Join(tree, "node_modules", ".bin", "eslint"): eslint, filepath.Join(bin, "npm"): npm} {
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.env["PATH"] = bin + string(os.PathListSeparator) + h.env["PATH"]
+	cfg := "schema: athel/gates@1\nlanguages:\n  - id: jsec\n    detect: [go.mod]\n    gates:\n" +
+		"      security-scan: [{command: [node_modules/.bin/eslint, --format, json, .], format: eslint-json}]\n" +
+		"    audit: [{command: [npm, audit, --json], format: npm-audit}]\n"
+	if err := os.WriteFile(filepath.Join(h.root, ".athel", "config", "gates.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := commit(t, h, tree, "package-lock.json", "{}\n", goodMsg, "--no-verify"); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	h.mustOK("gate", "baseline", "CHG-001", "T-01")
+	for _, f := range []struct{ name, body string }{{"package-lock.json", "{\"lodash-old\": 1}\n"}, {"src/evil", "x\n"}} {
+		if out, err := commit(t, h, tree, f.name, f.body, goodMsg, "--no-verify"); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	h.runJSON("gate", "run", "--stage", "full", "CHG-001", "T-01")
+	res := lastResult(t, h, "security-scan")
+	got := fmt.Sprint(res["summary"], res["details"])
+	for _, want := range []string{
+		"new SAST finding: main.go:7:1: security/detect-child-process Found require(child_process).",
+		"vulnerable dependency: GHSA-35jh-r3h4-6jhm in lodash@<4.17.21, fixed in lodash@4.17.21",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %q: %s", want, got)
+		}
+	}
+	for _, not := range []string{"detect-unsafe-regex", "no-console", "vulnerable dependency: GHSA-xvch"} {
+		if strings.Contains(got, not) {
+			t.Errorf("%q is on base or not a security rule: %s", not, got)
+		}
+	}
+	if res["status"] != "fail" {
+		t.Errorf("new findings fail the gate: %v", res["status"])
+	}
+}
+
 // lastStatus is a gate's status in the task's latest gate run.
 func lastStatus(t *testing.T, h *harness, gate string) string {
 	t.Helper()

@@ -1,9 +1,12 @@
 package gates
 
 import (
+	"encoding/json"
+	"errors"
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mr-vaibh/athel/cli/internal/scrub"
@@ -104,4 +107,62 @@ func Vulnerabilities(out string) []Vuln {
 		}
 	}
 	return got
+}
+
+// NpmAudit lists `npm audit --json`'s advisories (M5.5-plan task 8), one per advisory, by its
+// GitHub advisory ID: where it is, and the version npm's fix installs when there is one.
+func NpmAudit(out string) ([]Vuln, error) {
+	start := strings.Index(out, "{")
+	if start < 0 {
+		return nil, errors.New("no npm audit JSON in the output")
+	}
+	var rep struct {
+		Vulnerabilities *map[string]struct {
+			Name         string            `json:"name"`
+			Range        string            `json:"range"`
+			Via          []json.RawMessage `json:"via"`
+			FixAvailable json.RawMessage   `json:"fixAvailable"`
+		} `json:"vulnerabilities"`
+	}
+	if err := json.NewDecoder(strings.NewReader(out[start:])).Decode(&rep); err != nil {
+		return nil, errors.New("unreadable npm audit JSON: " + err.Error())
+	}
+	if rep.Vulnerabilities == nil {
+		return nil, errors.New("not an npm audit report: no vulnerabilities field")
+	}
+	seen := map[string]bool{}
+	var got []Vuln
+	for _, v := range *rep.Vulnerabilities {
+		for _, raw := range v.Via {
+			var adv struct {
+				Source int    `json:"source"`
+				URL    string `json:"url"`
+			}
+			if json.Unmarshal(raw, &adv) != nil { // a name: the advisory is listed under that package
+				continue
+			}
+			id := path.Base(adv.URL)
+			if adv.URL == "" {
+				id = "npm-" + strconv.Itoa(adv.Source)
+			}
+			if !seen[id] {
+				seen[id] = true
+				got = append(got, Vuln{ID: id, FoundIn: v.Name + "@" + v.Range, FixedIn: npmFix(v.FixAvailable)})
+			}
+		}
+	}
+	sort.Slice(got, func(i, j int) bool { return got[i].ID < got[j].ID })
+	return got, nil
+}
+
+// npmFix reads fixAvailable: a package and version, true (npm audit fix finds one), or false.
+func npmFix(raw json.RawMessage) string {
+	var fix struct{ Name, Version string }
+	switch {
+	case json.Unmarshal(raw, &fix) == nil && fix.Version != "":
+		return fix.Name + "@" + fix.Version
+	case string(raw) == "true":
+		return "the version npm audit fix installs"
+	}
+	return ""
 }

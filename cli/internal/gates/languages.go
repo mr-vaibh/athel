@@ -18,7 +18,12 @@ const (
 	FormatJestJSON  = "jest-json"    // Jest's --json report: per-test results
 	FormatLCOV      = "lcov"         // an lcov tracefile: line coverage
 	FormatESLint    = "eslint-json"  // `eslint --format json`: findings, compared as lint lines
+	FormatGovulnchk = "govulncheck"  // govulncheck's text report: advisories (an audit)
+	FormatNpmAudit  = "npm-audit"    // `npm audit --json`: advisories (an audit)
 )
+
+// auditFormats are the formats a dependency audit can be read in.
+var auditFormats = []string{FormatGovulnchk, FormatNpmAudit}
 
 // formatsFor are the formats each pass criterion can judge.
 var formatsFor = map[string][]string{
@@ -28,7 +33,7 @@ var formatsFor = map[string][]string{
 	Complexity:  {FormatESLint},
 	Tests:       {FormatGoTest, FormatJUnit, FormatJestJSON, FormatExit},
 	Coverage:    {FormatGoCover, FormatLCOV},
-	Security:    {FormatGosec},
+	Security:    {FormatGosec, FormatESLint},
 }
 
 // When narrows an option to repos that have what its command needs; every field set must hold.
@@ -58,6 +63,9 @@ type Language struct {
 	Detect  []string            `yaml:"detect" json:"detect"` // top-level files, any of which marks the language
 	Gates   map[string][]Option `yaml:"gates" json:"gates"`
 	Install []Install           `yaml:"install,omitempty" json:"install,omitempty"`
+	// Audit lists the repo's dependencies' known vulnerabilities, for the security gate when a
+	// task changes a dependency (doc 06: no new vulnerable dependency).
+	Audit []Option `yaml:"audit,omitempty" json:"audit,omitempty"`
 }
 
 // Install is how a fresh worktree gets the repo's dependencies, so its own tools can run: the
@@ -98,7 +106,7 @@ func Builtin() Table {
 		"complexity":    {{Format: FormatExit, builtin: true}},
 		"mutation":      {{Format: FormatExit, builtin: true}},
 		"performance":   {{Format: FormatExit, builtin: true}},
-	}}
+	}, Audit: []Option{{Command: []string{"govulncheck", "./..."}, Format: FormatGovulnchk}}}
 	node := Language{ID: Node, Detect: []string{"package.json"}, Gates: map[string][]Option{}, Install: []Install{
 		{When: When{File: "package-lock.json"}, Steps: [][]string{{"npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"}}},
 		{When: When{File: "npm-shrinkwrap.json"}, Steps: [][]string{{"npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"}}},
@@ -106,6 +114,7 @@ func Builtin() Table {
 		{When: When{File: "yarn.lock"}, Steps: [][]string{{"yarn", "install", "--frozen-lockfile", "--ignore-scripts"}}},
 	}}
 	node.Gates = nodeGates()
+	node.Audit = []Option{{Command: []string{"npm", "audit", "--json"}, Format: FormatNpmAudit, When: When{File: "package-lock.json"}}}
 	venv := func(req string) Install {
 		return Install{When: When{File: req}, Steps: [][]string{{"python3", "-m", "venv", ".venv"}, {".venv/bin/pip", "install", "--no-input", "-r", req}}}
 	}
@@ -148,8 +157,38 @@ func nodeGates() map[string][]Option {
 			{Command: bin("vitest", "run", "--coverage.enabled", "--coverage.reporter=lcovonly", "--coverage.reportsDirectory="+ProfileDirPlaceholder), Format: FormatLCOV, When: When{Bin: "vitest", Dep: "@vitest/coverage-v8"}},
 			{Command: []string{"node", "--test", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=" + ProfilePlaceholder}, Format: FormatLCOV, When: nodeTest},
 		},
-		"complexity": {{Command: bin("eslint", "--format", "json", "--no-inline-config", "--rule", "complexity: [error, 15]", "--rule", "max-lines-per-function: [error, 80]", "."), Format: FormatESLint, When: When{Bin: "eslint"}}},
+		"complexity":    {{Command: bin("eslint", "--format", "json", "--no-inline-config", "--rule", "complexity: [error, 15]", "--rule", "max-lines-per-function: [error, 80]", "."), Format: FormatESLint, When: When{Bin: "eslint"}}},
+		"security-scan": {{Command: securityESLint(bin), Format: FormatESLint, When: When{Bin: "eslint", Dep: "eslint-plugin-security"}}},
 	}
+}
+
+// SecurityRules are eslint-plugin-security's rules the security gate turns on (owner's Q2): the
+// ones that point at a real flaw. detect-object-injection and detect-non-literal-fs-filename
+// flag most dynamic code and stay with the repo's own config (ADR 046).
+var SecurityRules = []string{"security/detect-eval-with-expression", "security/detect-child-process", "security/detect-non-literal-require",
+	"security/detect-unsafe-regex", "security/detect-non-literal-regexp", "security/detect-buffer-noassert", "security/detect-new-buffer",
+	"security/detect-pseudoRandomBytes", "security/detect-disable-mustache-escape", "security/detect-no-csrf-before-method-override",
+	"security/detect-possible-timing-attacks", "security/detect-bidi-characters"}
+
+// securityESLint runs the repo's ESLint, whose config loads the plugin, with those rules on.
+func securityESLint(bin func(string, ...string) []string) []string {
+	args := []string{"--format", "json", "--no-inline-config"}
+	for _, r := range SecurityRules {
+		args = append(args, "--rule", r+": error")
+	}
+	return bin("eslint", append(args, ".")...)
+}
+
+// AuditFor is the dependency audit for a repo in lang; ok is false when it has none.
+func (t Table) AuditFor(lang string, repo Repo) (Option, bool) {
+	if i := slices.IndexFunc(t, func(l Language) bool { return l.ID == lang }); i >= 0 {
+		for _, o := range t[i].Audit {
+			if o.When.holds(repo) {
+				return o, true
+			}
+		}
+	}
+	return Option{}, false
 }
 
 // InstallFor is the install steps for a repo in lang, or none: a language with no install, or a
@@ -225,9 +264,12 @@ func (t Table) With(extra []Language) (Table, error) {
 			out = append(Table{l}, out...)
 			continue
 		}
-		merged := Language{ID: l.ID, Detect: out[i].Detect, Gates: map[string][]Option{}, Install: out[i].Install}
+		merged := Language{ID: l.ID, Detect: out[i].Detect, Gates: map[string][]Option{}, Install: out[i].Install, Audit: out[i].Audit}
 		if l.Install != nil {
 			merged.Install = l.Install
+		}
+		if l.Audit != nil {
+			merged.Audit = l.Audit
 		}
 		for g, o := range out[i].Gates {
 			merged.Gates[g] = o
@@ -244,6 +286,11 @@ func (t Table) With(extra []Language) (Table, error) {
 }
 
 func checkLanguage(l Language) error {
+	for _, a := range l.Audit {
+		if len(a.Command) == 0 || !slices.Contains(auditFormats, a.Format) {
+			return fmt.Errorf("language %s: an audit needs a command and one of the formats %v", l.ID, auditFormats)
+		}
+	}
 	for _, in := range l.Install {
 		if len(in.Steps) == 0 || slices.ContainsFunc(in.Steps, func(s []string) bool { return len(s) == 0 }) {
 			return fmt.Errorf("language %s: an install entry needs steps, each a command", l.ID)
