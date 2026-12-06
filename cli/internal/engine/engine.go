@@ -458,7 +458,7 @@ func verbOf(a classify.Action) string {
 		return "delete"
 	case a.Tool == "git":
 		return "commit"
-	case slices.Contains([]string{"go", "npm", "pnpm", "yarn", "bun", "cargo", "pip", "pip3", "make", "gradle", "mvn", "pytest", "jest", "uv", "poetry"}, a.Tool):
+	case slices.Contains([]string{"go", "npm", "pnpm", "yarn", "bun", "cargo", "pip", "pip3", "make", "gradle", "mvn", "pytest", "jest", "vitest", "node", "uv", "poetry"}, a.Tool):
 		return "test"
 	}
 	return "edit"

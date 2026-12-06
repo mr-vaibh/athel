@@ -237,6 +237,36 @@ func TestScriptsAndMake(t *testing.T) {
 	}, Options{})
 }
 
+// TestPackageScripts (M5.5-plan G9): a package manager running a script is judged by the
+// script's body, with its pre and post scripts, as make is by its recipe; a script that cannot
+// be read stays the bare call, which the classifier treats as unresolved.
+func TestPackageScripts(t *testing.T) {
+	fs := files(map[string]string{
+		"package.json":     `{"scripts": {"pretest": "tsc --noEmit", "test": "jest --ci", "lint": "eslint . && git push -f", "deploy": "kubectl apply -f k8s/", "build": "tsc"}}`,
+		"sub/package.json": `{"scripts": {"x": "rm -rf dist"}}`,
+		"bad/package.json": `{"scripts": `,
+	})
+	check(t, []tc{
+		{src: "npm test", want: []string{"tsc --noEmit [npm pretest]", "jest --ci [npm test]"}},
+		{src: "npm run --silent test", want: []string{"tsc --noEmit [npm pretest]", "jest --ci [npm test]"}},
+		{src: "npm run lint", want: []string{"eslint . [npm lint]", "git push -f [npm lint]"}},
+		{src: "npm run lint -- --fix", want: []string{"eslint . [npm lint]", "git push -f --fix [npm lint]"}},
+		{src: "npm run-script deploy", want: []string{"kubectl apply -f k8s/ [npm deploy]"}},
+		{src: "pnpm lint", want: []string{"eslint . [pnpm lint]", "git push -f [pnpm lint]"}},
+		{src: "yarn build", want: []string{"tsc [yarn build]"}},
+		{src: "npm --prefix sub run x", want: []string{"rm -rf dist [npm x]"}},
+		{src: "yarn --cwd sub x", want: []string{"rm -rf dist [yarn x]"}},
+		{src: "npm run nope", want: []string{"npm run nope"}},
+		{src: "npm start", want: []string{"npm start"}},
+		{src: "npm --prefix bad run x", want: []string{"npm --prefix bad run x"}},
+		{src: "npm run $S", want: []string{"npm run ?"}},
+		{src: "npm install", want: []string{"npm install"}},
+		{src: "yarn install", want: []string{"yarn install"}},
+		{src: "pnpm nope", want: []string{"pnpm nope"}},
+	}, Options{ReadFile: fs})
+	check(t, []tc{{src: "npm test", want: []string{"npm test"}}}, Options{})
+}
+
 func TestShebangDetection(t *testing.T) {
 	for line, want := range map[string]bool{
 		"#!/bin/sh": true, "#!/usr/bin/env bash": true, "#!/bin/zsh -e": true, "#!/usr/bin/python3": false, "#!/usr/bin/env node": false,

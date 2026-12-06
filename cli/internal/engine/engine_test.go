@@ -103,8 +103,11 @@ func decide(t *testing.T, ctx Context, tool string, input any) Result {
 	}
 	call := classify.Call{Tool: tool, Input: raw, Cwd: tree}
 	cr := classify.Classify(call, ctx.Policy, classify.Options{ReadFile: func(p string) ([]byte, error) {
-		if strings.HasSuffix(p, ".git/HEAD") {
+		switch {
+		case strings.HasSuffix(p, ".git/HEAD"):
 			return []byte("ref: refs/heads/athel/CHG-001-svc\n"), nil
+		case p == tree+"/package.json": // npm scripts are judged by their body (M5.5-plan G9)
+			return []byte(`{"scripts": {"test": "node --test"}}`), nil
 		}
 		return nil, errors.New("not found")
 	}})
