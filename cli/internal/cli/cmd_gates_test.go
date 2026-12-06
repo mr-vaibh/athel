@@ -525,6 +525,91 @@ func TestSkippedBeforeUnavailable(t *testing.T) {
 	}
 }
 
+// TestInstallStep (M5.5-plan task 6): the worktree gets the locked dependencies before the
+// baseline, again only when the lockfile changes; a failed or refused install stops the gates with
+// the reason; every install is audited, and git never sees the installed files.
+func TestInstallStep(t *testing.T) {
+	f := newInstallFixture(t)
+	f.lang("npm, ci, --ignore-scripts")
+	f.lock("v1\n")
+	f.h.mustOK("gate", "baseline", "CHG-001", "T-01")
+	if f.calls() != 1 {
+		t.Fatalf("installed before the baseline: %d", f.calls())
+	}
+	if out, err := exec.Command("git", "-C", f.tree, "status", "--porcelain").CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "" {
+		t.Errorf("git does not see the dependencies or the marker: %q %v", out, err)
+	}
+	f.h.runJSON("gate", "run", "CHG-001", "T-01")
+	if f.calls() != 1 {
+		t.Errorf("same lockfile, no new install: %d", f.calls())
+	}
+	f.lock("v2\n")
+	f.h.runJSON("gate", "run", "CHG-001", "T-01")
+	if f.calls() != 2 {
+		t.Errorf("a changed lockfile installs again: %d", f.calls())
+	}
+	f.lock("broken\n")
+	if _, env := f.h.runJSON("gate", "run", "CHG-001", "T-01"); errCode(env) != string(aerr.ToolInstall) || !strings.Contains(asJSON(t, env), "npm ci --ignore-scripts failed (exit 1): E404 not found") {
+		t.Errorf("a failed install stops the gates: %v", env)
+	}
+	f.lang("curl, https://example.invalid/x.sh")
+	if _, env := f.h.runJSON("gate", "run", "CHG-001", "T-01"); errCode(env) != string(aerr.ToolInstall) || !strings.Contains(asJSON(t, env), "policy does not let it install") {
+		t.Errorf("only a package manager may reach the network: %v", env)
+	}
+	if trail := f.auditTrail(); strings.Count(trail, `"tool":"install"`) != 3 || !strings.Contains(trail, `"action":"npm ci --ignore-scripts"`) || !strings.Contains(trail, `"kind":"tool_failed"`) {
+		t.Errorf("each install step is audited (two that worked, one that failed): %d", strings.Count(trail, `"tool":"install"`))
+	}
+}
+
+// installFixture is a Go repo seen as a "lockbox" language whose install step runs a fake npm
+// that counts its calls in node_modules and fails when the lockfile says broken.
+type installFixture struct {
+	t    *testing.T
+	h    *harness
+	tree string
+}
+
+func newInstallFixture(t *testing.T) installFixture {
+	h, tree := goGates(t)
+	bin := t.TempDir()
+	npm := "#!/bin/sh\nmkdir -p node_modules/.bin && echo \"$*\" >> node_modules/.calls\nif grep -q broken deps.lock; then echo 'E404 not found' >&2; exit 1; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "npm"), []byte(npm), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.env["PATH"] = bin + string(os.PathListSeparator) + h.env["PATH"]
+	return installFixture{t: t, h: h, tree: tree}
+}
+
+func (f installFixture) lang(step string) {
+	body := "schema: athel/gates@1\nlanguages:\n  - id: lockbox\n    detect: [go.mod]\n    gates:\n      unit: [{command: [go, test, ./...], format: exit}]\n" +
+		"    install: [{when: {file: deps.lock}, steps: [[" + step + "]]}]\n"
+	if err := os.WriteFile(filepath.Join(f.h.root, ".athel", "config", "gates.yaml"), []byte(body), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f installFixture) lock(body string) {
+	f.t.Helper()
+	if out, err := commit(f.t, f.h, f.tree, "deps.lock", body, goodMsg); err != nil {
+		f.t.Fatalf("%v %s", err, out)
+	}
+}
+
+func (f installFixture) calls() int {
+	b, _ := os.ReadFile(filepath.Join(f.tree, "node_modules", ".calls"))
+	return strings.Count(string(b), "ci --ignore-scripts")
+}
+
+func (f installFixture) auditTrail() string {
+	logs, _ := filepath.Glob(filepath.Join(f.h.root, ".athel", "audit", "*"))
+	var trail string
+	for _, l := range logs {
+		b, _ := os.ReadFile(l)
+		trail += string(b)
+	}
+	return trail
+}
+
 // lastStatus is a gate's status in the task's latest gate run.
 func lastStatus(t *testing.T, h *harness, gate string) string {
 	t.Helper()
@@ -898,7 +983,7 @@ func TestExcludeTestArtifacts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if b, _ := os.ReadFile(p); string(b) != "# git's own\n*.log\ncover.out\ncoverage.out\n*.coverprofile\n*.test\n*.prof\n" {
+	if b, _ := os.ReadFile(p); string(b) != "# git's own\n*.log\ncover.out\ncoverage.out\n*.coverprofile\n*.test\n*.prof\n/node_modules/\n/.venv/\n/.athel-install\n" {
 		t.Errorf("exclude = %q", b)
 	}
 	if err := os.Remove(p); err != nil {

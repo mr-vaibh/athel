@@ -81,7 +81,7 @@ func TestLanguageTable(t *testing.T) {
 // TestLanguageOverride: gates.yaml's languages add a language (tried first) or replace a known
 // language's options gate by gate; they can name only a command and a format the gate can judge.
 func TestLanguageOverride(t *testing.T) {
-	py := Language{ID: "python", Detect: []string{"pyproject.toml"}, Gates: map[string][]Option{
+	py := Language{ID: "py-custom", Detect: []string{"pyproject.toml"}, Gates: map[string][]Option{
 		"unit": {{Command: []string{"pytest"}, Format: FormatExit}},
 		"lint": {{Command: []string{"ruff", "check"}, Format: FormatLintLines, When: When{Bin: "ruff"}}, {Command: []string{"flake8"}, Format: FormatLintLines}},
 	}}
@@ -90,14 +90,14 @@ func TestLanguageOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := table.Detect([]string{"pyproject.toml", "package.json"}); got != "python" {
+	if got := table.Detect([]string{"pyproject.toml", "package.json"}); got != "py-custom" {
 		t.Errorf("a configured language is tried first: %q", got)
 	}
-	g := table.Defaults("python", Repo{})
+	g := table.Defaults("py-custom", Repo{})
 	if g[4].Command[0] != "pytest" || g[1].Command[0] != "flake8" || len(g[0].Command) != 0 {
 		t.Errorf("python options, the first whose condition holds: %+v", g[:5])
 	}
-	if g := table.Defaults("python", Repo{Bins: map[string]bool{"ruff": true}}); g[1].Command[0] != "ruff" {
+	if g := table.Defaults("py-custom", Repo{Bins: map[string]bool{"ruff": true}}); g[1].Command[0] != "ruff" {
 		t.Errorf("ruff when installed: %+v", g[1])
 	}
 	gg := table.Defaults(Go, Repo{})
@@ -119,6 +119,59 @@ func TestLanguageOverride(t *testing.T) {
 	}
 	if g := (Table{{ID: "dep", Detect: []string{"x"}, Gates: map[string][]Option{"unit": {{Command: []string{"t"}, Format: FormatExit, When: When{Dep: "jest"}}}}}}).Defaults("dep", Repo{Deps: map[string]bool{"jest": true}}); g[4].Command[0] != "t" {
 		t.Errorf("a dependency condition: %+v", g[4])
+	}
+}
+
+// TestInstallFor (M5.5-plan task 6): the lockfile picks the install, frozen and with scripts off;
+// no lockfile, no install; a configured install replaces the built-in one and needs steps.
+func TestInstallFor(t *testing.T) {
+	files := func(f ...string) Repo {
+		r := Repo{Files: map[string]bool{}}
+		for _, x := range f {
+			r.Files[x] = true
+		}
+		return r
+	}
+	b := Builtin()
+	for _, tt := range []struct {
+		lang  string
+		repo  Repo
+		first string
+	}{
+		{Node, files("package.json", "package-lock.json"), "npm ci --ignore-scripts --no-audit --no-fund"},
+		{Node, files("package.json", "pnpm-lock.yaml"), "pnpm install --frozen-lockfile --ignore-scripts"},
+		{Node, files("package.json", "yarn.lock"), "yarn install --frozen-lockfile --ignore-scripts"},
+		{Node, files("package.json"), ""},
+		{Python, files("pyproject.toml", "uv.lock"), "uv sync --frozen"},
+		{Python, files("pyproject.toml", "poetry.lock"), "poetry install --no-root --sync --no-interaction"},
+		{Python, files("requirements.txt", "requirements-dev.txt"), "python3 -m venv .venv"},
+		{Go, files("go.mod"), ""},
+		{"", files(), ""},
+	} {
+		steps := b.InstallFor(tt.lang, tt.repo)
+		got := ""
+		if len(steps) > 0 {
+			got = strings.Join(steps[0], " ")
+		}
+		if got != tt.first {
+			t.Errorf("%s %v: %q, want %q", tt.lang, tt.repo.Files, got, tt.first)
+		}
+	}
+	if s := b.InstallFor(Python, files("requirements.txt")); len(s) != 2 || strings.Join(s[1], " ") != ".venv/bin/pip install --no-input -r requirements.txt" {
+		t.Errorf("a venv, then the pinned requirements: %v", s)
+	}
+	own := Language{ID: Node, Install: []Install{{When: When{File: "package.json"}, Steps: [][]string{{"npm", "ci"}}}}}
+	table, err := b.With([]Language{own})
+	if err != nil || strings.Join(table.InstallFor(Node, files("package.json"))[0], " ") != "npm ci" {
+		t.Errorf("a configured install replaces the built-in: %v %v", table.InstallFor(Node, files("package.json")), err)
+	}
+	if table.Detect([]string{"pyproject.toml"}) != Python {
+		t.Error("python is detected from pyproject.toml")
+	}
+	for _, bad := range []Language{{ID: "x", Install: []Install{{}}}, {ID: "x", Install: []Install{{Steps: [][]string{{}}}}}} {
+		if _, err := b.With([]Language{bad}); err == nil {
+			t.Errorf("must refuse %+v", bad)
+		}
 	}
 }
 
