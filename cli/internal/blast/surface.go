@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/mr-vaibh/athel/cli/internal/gates"
 )
 
 // Surface is what a diff changes (doc 05 §Analysis steps, step 1, from the diff): routes, events,
@@ -61,7 +63,9 @@ func ParseDiff(diff string) Surface {
 			}
 		case strings.HasPrefix(line, "diff --git "):
 			file = ""
-		case (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")) && file != "":
+		case (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")) && file != "" && !gates.IsTestFile(file):
+			// A test file serves no contract: a key only a test reads or a stub route is not
+			// something the deployed service changes.
 			op := "added"
 			if line[0] == '-' {
 				op = "removed"
