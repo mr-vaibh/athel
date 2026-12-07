@@ -30,6 +30,11 @@ func TestSurveyAndConventions(t *testing.T) {
 	if s["repo"] != "github.com/acme/users" || len(s["commit"].(string)) != 40 || !strings.Contains(asJSON(t, s["inputs"]), `"path":"go.mod"`) {
 		t.Fatalf("survey: %v", s)
 	}
+	// The cache clone is bare: the language and gates come from the surveyed commit's tree, not
+	// from files on disk (M5.5 trial: a Python repo surveyed as no language).
+	if s["language"] != "go" || !strings.Contains(asJSON(t, s["gates"]), `"command":"go test`) {
+		t.Errorf("survey of a bare cache clone: language %v gates %v", s["language"], s["gates"])
+	}
 	h.stdin = convDoc
 	saved := h.mustOK("conventions", "save", "github.com/acme/users", "-")
 	for _, f := range []string{"conventions.md", "map.md", "conventions.yaml", "survey.json"} {
@@ -84,5 +89,36 @@ func TestConventionsErrors(t *testing.T) {
 	}
 	if code, env := h.runJSON("repos", "survey", "nowhere"); code == 0 {
 		t.Errorf("survey of an unknown repo: %v", env)
+	}
+}
+
+func TestTopTree(t *testing.T) {
+	_, _, src, git := cacheFixture(t)
+	bare := filepath.Join(src, "users.git")
+	pushUpstream(t, git, bare, "pyproject.toml", "[project]\nname = \"x\"\n")
+	top, err := topTree(bare, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(top) }()
+	if b, err := os.ReadFile(filepath.Join(top, "pyproject.toml")); err != nil || !strings.Contains(string(b), "name") {
+		t.Errorf("pyproject.toml: %q %v", b, err)
+	}
+	for _, tc := range []struct{ name, dir, commit string }{
+		{"no such commit", bare, "0000000000000000000000000000000000000000"},
+		{"no clone", filepath.Join(t.TempDir(), "nowhere"), "HEAD"},
+	} {
+		if _, err := topTree(tc.dir, tc.commit); err == nil {
+			t.Errorf("%s: no error", tc.name)
+		}
+	}
+	if err := writeEntry(bare, top, "blob", "0000000000000000000000000000000000000000", "x"); err == nil {
+		t.Error("a missing blob is an error")
+	}
+	if err := writeEntry(bare, filepath.Join(top, "pyproject.toml"), "tree", "", "d"); err == nil {
+		t.Error("a folder that cannot be made is an error")
+	}
+	if err := writeEntry(bare, top, "commit", "", "submodule"); err != nil {
+		t.Errorf("a submodule is skipped: %v", err)
 	}
 }

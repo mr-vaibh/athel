@@ -92,7 +92,70 @@ func cmdReposSurvey(r *runCtx, args []string) (any, error) {
 	if _, err := r.writeRepoFiles(c.Remote, map[string][]byte{"survey.json": b}); err != nil {
 		return nil, err
 	}
-	return r.plannedGates(s, c.Path), nil
+	top, err := topTree(c.Path, s.Commit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(top) }()
+	return r.plannedGates(s, top), nil
+}
+
+// topTree writes the top level of commit in the clone at dir to a new folder: its files, and its
+// folders empty. The cache clone is bare, so the files the language table looks at (manifests,
+// lockfiles, requirements) exist only in git.
+func topTree(dir, commit string) (string, error) {
+	list, err := localGit(dir, "list "+commit, "ls-tree", "-z", commit)
+	if err != nil {
+		return "", err
+	}
+	out, err := os.MkdirTemp("", "athel-survey-")
+	if err != nil {
+		return "", aerr.Wrap(aerr.StateIO, "make the survey folder", err)
+	}
+	for _, entry := range strings.Split(list, "\x00") {
+		meta, name, ok := strings.Cut(entry, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 3 || strings.ContainsAny(name, `/\`) || name == ".." {
+			continue
+		}
+		if err := writeEntry(dir, out, f[1], f[2], name); err != nil {
+			_ = os.RemoveAll(out)
+			return "", err
+		}
+	}
+	return out, nil
+}
+
+// writeEntry writes one top-level tree entry: a blob's content, or an empty folder for a tree.
+func writeEntry(dir, out, kind, object, name string) error {
+	p := filepath.Join(out, name)
+	var err error
+	switch kind {
+	case "tree":
+		err = os.Mkdir(p, 0o700)
+	case "blob":
+		body, gerr := localGit(dir, "read "+name, "cat-file", "blob", object)
+		if gerr != nil {
+			return gerr
+		}
+		err = os.WriteFile(p, []byte(body), 0o600)
+	}
+	if err != nil {
+		return aerr.Wrap(aerr.StateIO, "write "+name, err)
+	}
+	return nil
+}
+
+// localGit runs a read-only git command in the clone, offline, and fails on a non-zero exit.
+func localGit(dir, what string, args ...string) (string, error) {
+	code, out, err := gitro.Run(dir, args...)
+	if err != nil {
+		return "", aerr.Wrap(aerr.ToolGit, what, err)
+	}
+	if code != 0 {
+		return "", aerr.New(aerr.ToolGit, what+": "+strings.TrimSpace(out))
+	}
+	return out, nil
 }
 
 type conventionsDoc struct {
