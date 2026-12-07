@@ -1,9 +1,9 @@
 # HANDOFF
 
-> **2026-12-06: M5 Multi-service is built; EC-1 is being re-measured (full 6, owner's "a").
-> M5.5 (TypeScript and Python gates, owner: before any pilot) is built: tasks 2–14 merged or in
-> CI (#139–#150); the smoke eval (1 TypeScript + 1 Python run, about $10–15 each) is approved,
-> to start after full 6.** See "M5 progress" and "M5.5 progress" at the end.
+> **2026-12-07: M5 Multi-service is built; EC-1 not met yet (full 6: 2 of 6 valid, fixes merged
+> in #152, ADR 049). M5.5 (TypeScript and Python gates) is built (#139–#150); smoke 1 was 0 of 2,
+> both Athel bugs, fixed in #153 (ADR 050). Three questions wait for the owner (below, "Open
+> questions, 2026-12-07").** See "M5 progress" and "M5.5 progress" at the end.
 
 Last updated: 2026-11-20, session 5 (M4 built; first full evals run and missed; fixes in a new PR), on the owner's personal machine. Tools
 are installed system-wide with Homebrew (`docs/context/environment.md`).
@@ -260,8 +260,8 @@ each run, so the main checkout stays on a clean branch while one runs.
 | 10–11 Python gates and security (ADR 048) | #147 (into #146) | merged |
 | 12 real TS/Python fixture services; real-tools scenario | #148 | merged |
 | 13 agents and the survey know each language's tools | #149 | merged |
-| 14 M5.5 eval cases (M4 harness, `ATHEL_EVALS_SET=m55`) | #150 | in CI |
-| 14 smoke run, 2 × 1 | — | approved by the owner, after full 6 |
+| 14 M5.5 eval cases (M4 harness, `ATHEL_EVALS_SET=m55`) | #150 | merged |
+| 14 smoke run, 2 × 1 | — | smoke 1 run 2026-12-07: 0 of 2 valid, $23.43; fixes #153 merged (ADR 050) |
 | 15 report | — | after the smoke run |
 
 Next: merge #150 when green; when full 6 ends, report it (M5 report §7), then run the M5.5
@@ -269,3 +269,29 @@ smoke: `ATHEL_EVALS=1 ATHEL_EVALS_SET=m55 ATHEL_EVALS_KEEP=<scratchpad>/m55smoke
 ATHEL_EVALS_RUNS=1 go test -count=1 -run '^TestEvals$' -v -timeout 0 ./tests/evals/m4/build/`.
 Backlog from M5.5: more languages (Java/Kotlin, Ruby, C#, Rust, PHP), Semgrep, Node mutation,
 flaky re-runs for Node and Python.
+
+## Update 2026-12-07
+- **Full 6 (M5)** ended: 2 of 6 valid, $116.22 (`users-v2-profile` 1–2 valid, 3 void on the
+  usage limit; `phone-e164` 1–3 stopped on T-04). Causes: a no-code "confirm the database engine
+  and secret" task handed nothing to the store task; the contract gate read a key only a test
+  reads. Fixed in #152 (`c620aa3`, ADR 049). #151 (journal and HANDOFF) merged `82ef0d9`.
+- **M5.5 smoke 1**: 0 of 2 valid, $23.43. The survey read the bare cache clone's folder and saw no
+  language for any repo (task 13 bug); Node mutation at CRITICAL (no tool yet, human waiver) cost
+  5 rounds and 3 identical runs with no card naming the waiver. Fixed in #153 (`c44239c`, ADR 050):
+  the survey reads the commit from git; a run held only by unavailable, waivable gates asks at
+  once with each `/athel:waive` command; the eval developer types a waiver a card recommends.
+- Local `scripts/check.sh` hit the 20 min `-race` timeout in `cli/internal/cli` twice, and one
+  red-team latency check took 2.2 s, all under heavy machine load (Docker VM, endpoint agent;
+  load average up to 46). Re-runs alone passed; CI (race) was green on #152 and #153.
+
+### Open questions, 2026-12-07
+1. Re-run the M5.5 smoke on the fixes (2 × 1, about $23)?
+2. Build mutation for TypeScript and Python now (backlog) instead of a human waiver at HIGH and
+   CRITICAL? Recommended: yes, Athel's own text mutator like Go's, with each repo's test command.
+3. Re-run `phone-e164` × 3 for M5's EC-1 (about $30–40)?
+
+### Exact next step
+Wait for the owner's answers. Then run what was approved, from a clean worktree of main, e.g.
+`ATHEL_EVALS=1 ATHEL_EVALS_SET=m55 ATHEL_EVALS_KEEP=<scratchpad>/m55smoke2 ATHEL_EVALS_RUNS=1 go
+test -count=1 -run '^TestEvals$' -v -timeout 0 ./tests/evals/m4/build/`; then the M5.5 report
+(task 15). Worktrees under `.worktrees/` can be removed once merged.
