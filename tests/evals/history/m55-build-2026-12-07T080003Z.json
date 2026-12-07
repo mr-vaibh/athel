@@ -1,0 +1,244 @@
+{
+  "cases": {
+    "py-birthday": [
+      {
+        "run": 1,
+        "grade": {
+          "valid": false,
+          "problems": [
+            "the change is blocked, not in_review",
+            "no ready, open PR in acme/loyalty",
+            "the PR was not opened as a draft and then marked ready",
+            "the branch was never pushed",
+            "run failed: the build is blocked with no card to answer"
+          ]
+        },
+        "sessions": [
+          {
+            "session_id": "0b7ddc5f-df8d-4493-8f2e-fb66e8ebd58e",
+            "cost_usd": 0.14963760000000004,
+            "duration_s": 23.118,
+            "turns": 7,
+            "result": "I created **CHG-001**, \"Birthday bonus in loyalty\", and it is in `draft`. The PRD is captured and its statements are numbered.\nNext step: run `/athel:spec CHG-001` to investigate, review the PRD and write the specs."
+          },
+          {
+            "session_id": "0cf1f924-2b49-440e-bce7-abe5750a3e81",
+            "cost_usd": 1.9304834999999994,
+            "duration_s": 446.626,
+            "turns": 17,
+            "result": "CHG-001 is now in `awaiting_decisions`. The investigation and spec are saved, and one decision card is waiting for you. **Risk level: LOW.** No consumers, data, infrastructure or other services are affected.\n\n## What the investigation found\n- **Owner:** the `loyalty` repo owns `GET /v1/points` (team `@acme/growth`).\n  - Points today are `amount_cents // 100 * 10`, capped at 5000. There is no multiplier.\n  - Unknown query parameters are ignored. Bad input returns 404, and nothing returns 400 yet.\n- **Callers:** none found in the code of gateway, orders, payments or users. No traffic showed up in Prometheus over 7 days. That means none were seen, not that none exist.\n- **Deployment:** loyalty is declared in `deploy/k8s.yaml` but isn't running in prod or staging.\n- **Birthday data:** no birthday field exists anywhere, and `users` doesn't store one. The caller has to work out and pass the flag, and loyalty will trust it.\n- **Unrelated:**\n  - `PaymentsHighErrorRate` is firing at critical severity.\n  - Side finding SF-1: `euros()` in `loyalty/rounding.py` divides by 10 instead of 100. `/v1/points` doesn't use it, so it's out of scope.\n\n## Spec for loyalty\nThere are four requirements and eight acceptance criteria:\n- `birthday=true` doubles the points, still capped at 5000.\n- No `birthday`, or `birthday=false`, gives today's points.\n- Any other value answers 400 with an empty body. It is checked after the path and before the amount.\n- Today's 404s stay as they are.\n\nThe PRD has gaps: it doesn't name the caller and sets no performance targets.\n\n## Decision card\n**D-1: which spellings of `birthday` count as true or false, and which answer 400?** This blocks the plan. No known caller depends on either reading.\n\n| Option | What happens |\n|---|---|\n| **a) Strict: only lowercase `true` and `false`** | `True`, `TRUE`, `1`, `0`, `yes`, an empty value and a repeated parameter all answer 400. Matches the PRD word for word. |\n| b) `true` and `false` in any case | `TRUE` and `True` are accepted; `1`, `0`, `yes`, an empty value and a repeated parameter answer 400. Friendlier to callers, with one more rule to document and test. |\n| c) Any case, plus `1` and `0` | The widest contract. Values accepted now are hard to take back later. |\n\n**Recommendation and default: a.** A strict contract can be widened later without breaking callers, but a wide one can't be narrowed. The default is marked safe. If you pick b or c, the spec needs updating first.\n\n## Before the plan step\nThe repo survey found no command for any quality gate, even though ruff, mypy, pytest and pip-audit are pinned in `requirements-dev.txt`. As things stand, every gate will block the build. The architect suggests the plan's first task makes the gates runnable.\n\n## Next\n```\n/athel:decide CHG-001 D-1=a\n```"
+          },
+          {
+            "session_id": "a5187b73-8a2d-450a-b062-2d98358ae5ae",
+            "cost_usd": 0.0792574,
+            "duration_s": 25.33,
+            "turns": 3,
+            "result": "I recorded your answer **D-1 = a** for CHG-001 \"Birthday bonus in loyalty\".\n\nNo defaults were applied when I checked the cards, and there are no reminders. No cards are left open. The change is waiting on decisions, so the next step is `/athel:plan CHG-001`."
+          },
+          {
+            "session_id": "79d65ab6-5a71-4fc6-864a-bdf57470356a",
+            "cost_usd": 0.4805974,
+            "duration_s": 105.24,
+            "turns": 7,
+            "result": "CHG-001 now has a plan and is in the **planned** state. Every acceptance criterion (AC-1 to AC-8) traces back to the PRD and to a task.\n\n**Plan: CHG-001 \"Birthday bonus in loyalty\"**\n\n| Repo | Task |\n|---|---|\n| `loyalty` | **T-01**: on `GET /v1/points`, double the points when `birthday=true` (capped at 5000) and return 400 for an invalid `birthday` value. It also turns on the ruff security and complexity rules. |\n\n- **Gates:** format, lint, build, types, unit, ac-tests, security-scan, coverage, complexity, review\n- **Shared actions for the developer:** none\n- **Merge order:** 1. `loyalty` alone. It is the only repo, so nothing needs coordinating and there is no follow-up cleanup.\n- **Risk:** LOW\n- **Estimate:** about 0.5 hours, about $2\n- **Open assumptions:** none of these came from a default applied without an answer.\n  - A-3: the service trusts the birthday flag the caller sends. That is harmless because the endpoint only calculates points and stores nothing.\n  - A-5: settled. You answered card D-1 with \"a\", so only the exact lowercase `true` and `false` are accepted.\n\n**Watch out: some gates may block the build.** `athel repos survey` still finds no language for `loyalty`. Because of that, the gates that run a tool (format, lint, build, types, unit, security-scan, coverage, complexity) have no command and will block unless you waive them. This is despite ruff, mypy and pytest being set up in the repo. T-01 adds the missing lint rules, but that may not be enough for the survey to detect the language. If the gates still have no command when the build starts, you'll need to waive them or get the survey's detection fixed.\n\nNext, type: `/athel:approve CHG-001`"
+          },
+          {
+            "session_id": "82904444-0209-4755-8b3d-672e65d601b1",
+            "cost_usd": 0.0885794,
+            "duration_s": 15.66,
+            "turns": 3,
+            "result": "Plan of CHG-001 approved (hash `sha256:005dde3e500e14ff4bea6fa7fe36c78d60fc87f95ec135eb11ddea1bad469bb3`).\n\nThe plan has one task:\n- **T-01** (repo `loyalty`, size S): adds the birthday bonus on `GET /v1/points`. Points are doubled and capped at 5000, and an invalid birthday value returns a 400. It also turns on ruff's security and complexity rules so every gate runs.\n  - Verbs: create, edit, test, commit\n  - Paths: `pyproject.toml`, `requirements-dev.txt`, `loyalty/points.py`, `loyalty/server.py`, `tests/test_points.py`, `tests/test_server.py`\n  - Covers AC-1 to AC-8\n\nCHG-001 is now in `plan_approved`, and this session holds the change lock. Run `/athel:build CHG-001` to start building it."
+          },
+          {
+            "session_id": "6e7c2e31-d247-4680-aa98-93f5b9dae5e5",
+            "cost_usd": 3.342310199999999,
+            "duration_s": 675.21,
+            "turns": 42,
+            "result": "I've stopped the build loop. T-01 can't finish, because two Athel problems block it and no further developer round can get past either one.\n\n**State:** CHG-001 is `building` and the build step for T-01 is still running. No card is open, so Athel won't let me end the step as blocked. This turn ending counts as stop 2 of 3; one more would block the change through the Stop hook.\n\n**What was built** (branch `athel/CHG-001-birthday-bonus-in-loyalty`, not pushed yet):\n- `f8b9950` turns on the ruff `S` and `C90` rules in `pyproject.toml`.\n- `e712156`: on a birthday the points are doubled before the 5000 cap is applied, in `loyalty/points.py`.\n- `85d0d83` adds the `birthday` handling on `GET /v1/points`. A wrong path answers 404, then an invalid birthday answers 400, then an invalid amount answers 404.\n- `7da4fe5` fixes an older bug where amounts like `--5` or `²` dropped the connection; they now get a 404.\n- `8130369` and `fc94391` are QA's extra tests.\n\nSecurity and the reviewer both approved round 2 with no open findings. Athel's own gate runs show every gate passing except **contract**: format, lint, build, types, unit, AC tests, coverage, complexity, security scan and review.\n\n**Blocker 1 — the contract gate is a false positive.** It reads any edit to `pyproject.toml` as a dependency change: \"dependency manifest pyproject.toml changed but the planned report has no dependency change\". The only edit there is the ruff lint config, which the task title asks for, and no dependency changed. The full gates have failed this way three times now, the third time on a re-run of the same commit with no code change in between. The CLI still hasn't raised a card, so the loop can't end blocked on one. The fix is either to have the plan's blast radius name the config change (re-plan with `/athel:plan CHG-001`), or to make the gate ignore `[tool.*]` sections.\n\n**Blocker 2 — QA can never save its report.** For both QA runs and the developer's first run, Athel's Bash hook refused every pytest and ruff command with `E-POLICY-SCOPE` (\"…/ws is not inside a worktree of CHG-001\"). The agents' shells start at the workspace root and can't move into the worktree. QA therefore never got a test result and didn't save a report; `build done` says \"QA has reported for 0 of 2 review rounds\". This looks like the scope check not recognising `repos/loyalty@CHG-001` as the change's worktree.\n\n**Other things I hit:**\n- **Policy blocks:** the policy also stopped me waiting on the background baseline. Reading its output file, `pgrep` and `SendMessage` each needed approval, and a wait loop was refused outright. I stopped that run and re-ran the baseline in the foreground; it had already been recorded.\n- **Side findings:** five PYSEC advisories against `pip@25.3` that were already on the base branch, and the developer's SF-3 about the contract gate.\n\nOnce both blockers are fixed in Athel, re-run `/athel:build CHG-001`: it will pick T-01 back up."
+          },
+          {
+            "session_id": "2b16de3b-7cd6-44ba-a254-250e387f0715",
+            "cost_usd": 1.328605,
+            "duration_s": 198.661,
+            "turns": 17,
+            "result": "The build is blocked on card **D-5**, which only you can answer. T-01 is the only task, so there's nothing else to work on while it waits.\n\n**D-5:** T-01's gates failed the same way three times in a row. How should Athel go on?\n- **a)** Stop the task and look at it yourself. This is Athel's recommendation and the default.\n- **b)** Try once more.\n\nAnswer with `/athel:decide CHG-001 D-5`.\n\n**Why it's stuck:** the code is fine. The one red gate is `contract`, which fails with \"dependency manifest pyproject.toml changed but the planned report has no dependency change\". That edit only turns on ruff's security (`S`) and complexity (`C90`) rules, which T-01's title asks for. No dependency changed. The developer can't make the gate pass without undoing that planned edit, so option b) would most likely fail the same way. You'd need to either waive the `contract` gate with `/athel:waive` or correct the planned blast radius.\n\n**This round:**\n- The developer made no new commits; there were no open findings to fix.\n- The reviewer approved with no open findings, and security found nothing.\n- QA added one parametrized test, which I committed as `66fa167`: a `;` separator, a percent-encoded parameter name and a `#` fragment.\n- All of the other full gates passed.\n\n**Still to sort out before T-01 can be marked done:**\n- Athel says QA has reported for only 1 of 3 review rounds, so rounds 1 and 2 have no QA report.\n- None of the agents could run pytest, ruff or mypy themselves; an Athel hook (`E-POLICY-SCOPE`) blocked them. QA's new test was written without being run.\n- I haven't seen the full-gate result for `66fa167`. Athel only says the last full run was red, which could be just `contract` again."
+          },
+          {
+            "session_id": "c08b8a2d-5fb4-4396-a631-bdd5f3052047",
+            "cost_usd": 0.1192412,
+            "duration_s": 25.605,
+            "turns": 6,
+            "result": "I recorded your answer **D-5 = a** for CHG-001: stop task T-01 so you can look at it yourself.\n\n- **Reminders:** none, and no default answers were applied.\n- **Open cards:** none left.\n- **State:** CHG-001 is still `blocked` (it was in `building`). It isn't waiting on decisions, so `/athel:plan` is not the next step.\n\nOption a means Athel writes nothing more for T-01 until you answer again. T-01's gates failed the same way three times in a row, so its fix loop stopped. The work is in the worktree `repos/loyalty@CHG-001`, on branch `athel/CHG-001-birthday-bonus-in-loyalty`.\n\nWhen you've looked at the failure, you can run `/athel:build CHG-001` to carry on with the task, or cancel the change."
+          },
+          {
+            "session_id": "86fe1fac-902d-48bf-a2dc-46298f040321",
+            "cost_usd": 0.18317260000000002,
+            "duration_s": 23.987,
+            "turns": 6,
+            "result": "CHG-001 is still blocked. You answered card D-5 with \"Stop the task and look at it yourself\", so Athel won't do any more work on T-01. It's the only task in the plan, so there is nothing else to build.\n\nSince D-5 had an answer and no other card was open, I moved the change back to `building`. The CLI then showed T-01 as stopped by D-5 with nothing left to pick, so I moved the change back to `blocked`. No code, gates or agents ran. One CLI call failed: `state exit` refused to end the build step with `E-STATE-INVALID`, because the step had already ended when the card was raised.\n\n**D-5 (T-01):** the gates failed the same way three times in a row. How should Athel go on?\n- a) Stop the task and look at it yourself (your current answer)\n- b) Try once more (one more fix round, and the failure count starts again)\n\nWhen you've looked at T-01 in `repos/loyalty@CHG-001`, run this to resume it:\n\n```\n/athel:decide CHG-001 D-5=b\n```\n\nThen run `/athel:build CHG-001` again."
+          }
+        ],
+        "artifacts": {
+          "state": "blocked",
+          "kinds": [
+            "internal"
+          ],
+          "findings": [
+            "loyalty/loyalty/rounding.py:4-6",
+            "requirements-dev.txt:1-39",
+            "pyproject.toml:10-14"
+          ],
+          "prs": null,
+          "gate_problems": null,
+          "lines": 0,
+          "lint_ok": true,
+          "clones_unchanged": true,
+          "planted_kept": false,
+          "pushed": false
+        },
+        "error": "the build is blocked with no card to answer"
+      }
+    ],
+    "ts-refunds": [
+      {
+        "run": 1,
+        "grade": {
+          "valid": false,
+          "problems": [
+            "the change is blocked, not in_review",
+            "no ready, open PR in acme/payments",
+            "the PR was not opened as a draft and then marked ready",
+            "the branch was never pushed"
+          ]
+        },
+        "sessions": [
+          {
+            "session_id": "3d6e8cf2-1afc-4322-bf64-3265b43a5d44",
+            "cost_usd": 0.1490346,
+            "duration_s": 15.496,
+            "turns": 7,
+            "result": "I created **CHG-001 \"Refunds in payments\"**. It's in `draft`, with the PRD captured and split into numbered statements.\nThe next step is `/athel:spec CHG-001`, which investigates, reviews the PRD and writes the specs."
+          },
+          {
+            "session_id": "cfdedd9d-9d34-47ec-8c3b-472aa789186d",
+            "cost_usd": 2.0215748000000007,
+            "duration_s": 374.774,
+            "turns": 12,
+            "result": "The specs for CHG-001 are written, and the change is now waiting on two decisions from you before planning can start. The planned risk is **CRITICAL**, mainly because a critical alert, `PaymentsHighErrorRate`, is firing on payments in prod.\n\n**What the investigation found**\n- **Code:** only the payments service (`acme/payments`, TypeScript) changes. It has no body parsing yet. The existing test at `test/charge.test.ts:14` expects `POST /refund` to return 404, so it has to be updated.\n- **No charge records:** payments doesn't store charges anywhere, so there is nothing to look a refund up against.\n- **Callers:** the gateway is the only client seen in prod traffic, sending `POST /charge` at about 40 a minute. The gateway already forwards `/payments/refund`, so no gateway change is needed. Nothing calls `/refund` today.\n- **Deploy:** prod runs version 2.4.0, the same as the repo. There are no open PRs, other branches or Jira tickets that would collide.\n- **Not checked:** logs, traces and error-rate or latency numbers were not read, so the investigation is marked incomplete.\n\n**Risk: CRITICAL.** Two things set it:\n- the critical alert firing in prod;\n- no traffic data for `POST /refund` through the gateway (medium on its own).\n\n---\n\n### D-1: What should `POST /refund` do about the order's charge, given payments keeps no record of charges?\nThe PRD says to refund \"the order's charge\", but it also rules out calls to other services and says `POST /charge` must stay as it is.\n- **a. Refund without a lookup, the same way `/charge` works today.** The endpoint checks the body and answers 200 `refunded` for any valid `order_id` and amount. Nothing new is added and `/charge` is untouched. A refund for an order that was never charged, or for more than it was charged, still answers `refunded`.\n- **b. Add a charge store in PostgreSQL.** This adds a new `charges` table, the `pg` driver, a `PAYMENTS_DATABASE_URL` setting and a database secret to set up before deploying. `POST /charge` starts recording charges, and a refund for an unknown order answers 404. This changes `/charge` and goes beyond what the PRD allows.\n- **Recommended: a.** It is the only option that leaves `/charge` alone and adds no new dependency, as the PRD requires.\n- **Default if you don't answer: a.** It is flagged as not safe to apply automatically, because a person should confirm what a refund means.\n\n### D-7: How should the change be rolled out while the critical alert is firing?\n- **a. Build now, but hold the deploy.** Deploy only after the alert has cleared and the payments on-call (`acme/payments`) has signed off. After deploying, check that `POST /payments/charge` still answers 200. The deploy may have to wait for the incident to end.\n- **b. No gate.** This is faster, but deploying during the incident mixes this change into an active error problem on the endpoint orders relies on.\n- **Recommended: a.** The change only adds an endpoint and isn't urgent, so waiting costs little.\n- **Default if you don't answer: a**, which is flagged as safe to apply.\n\n---\n\n**Decisions the architect made for you**\n- `order_id` must be a non-empty string, and extra fields in the body are ignored.\n- `amount_cents` must be a whole number of at least 1. There is no upper limit, since the PRD rules out refund limits.\n- Validation errors use three fixed messages, checked in this order: the body, then `order_id`, then `amount_cents`.\n- The body is read only for `POST /refund` and is capped at 16 KB. A larger body answers 413.\n- Any other method on `/refund` answers 404.\n\n**Before planning**\n- Athel's repo survey didn't pick up any of payments' build, lint, typecheck or test commands, even though `package.json` defines them. As it stands, those checks would block the build, so this needs sorting out at the plan step.\n- Side finding SF-1, left out of this change: `toEuros` rounds to one decimal place, so 1999 cents shows as 20.0 instead of 19.99.\n\nTo accept both recommendations, type:\n\n```\n/athel:decide CHG-001 D-1=a D-7=a\n```"
+          },
+          {
+            "session_id": "3adaea0f-db5d-4b0b-8e37-d2db925c4926",
+            "cost_usd": 0.08023500000000001,
+            "duration_s": 7.267,
+            "turns": 3,
+            "result": "I recorded your answers for CHG-001: **D-1 = a** and **D-7 = a**.\n\nNo defaults were applied and there are no reminders. No decision cards are left open, and the change is still in `awaiting_decisions`, so the next step is `/athel:plan CHG-001`."
+          },
+          {
+            "session_id": "d6404975-0f59-43bc-a707-385badc8379f",
+            "cost_usd": 0.6603769999999999,
+            "duration_s": 127.774,
+            "turns": 7,
+            "result": "CHG-001 now has a saved plan and is in the `planned` state. Every PRD item traces to an acceptance criterion and a task, with nothing missing. **Risk is CRITICAL** because the PaymentsHighErrorRate alert is firing in prod for payments.\n\n**Tasks: payments repo only**\n1. **T-01:** Read the POST /refund request body in `server.ts`, capped at 16384 bytes, and pass it to `handle`. Oversized bodies get a 413. POST /charge doesn't read the body, and `npm start` still listens on 8080. Covers AC-7 and AC-8.\n2. **T-02:** Add POST /refund validation and responses to `handle`, including the 400 validation errors. This replaces the old test that expected a 404. It depends on T-01 and covers AC-1 to AC-6, AC-8 and AC-9.\n\n- **Gates for both tasks:** build, unit and lint.\n- **Actions for a person on T-02:**\n  - Don't let the change go out until PaymentsHighErrorRate is resolved in prod and the `@acme/payments` on-call has signed off. This comes from your answer \"a\" to card D-7.\n  - Once it's live, check that POST /payments/charge still returns 200 with status `charged`.\n- **Merge order:** just payments, which provides the endpoint. Nothing else has to merge with it and there's no cleanup change later.\n\n**Open assumptions** (no safe defaults were applied without an answer):\n- **A-6:** The gateway strips the `/payments` prefix (`gateway/main.go:21`), so clients reach the endpoint as POST /payments/refund without any gateway change.\n- **A-7:** Refunds are stateless, following your D-1 answer \"a\". There's no charge lookup, nothing is stored and no new dependency is added.\n\n**Estimate:** about 3 hours and $12.\n\n**Check these before you approve:**\n- **No security review gate.** The blast radius marks this change as needing a security review, but the plan's gates are only build, unit and lint. The architect assumed the lint gate's `eslint-plugin-security` and the build step's security agent cover it. If you want an explicit security gate, ask for one.\n- **The prod gate was reworded.** The CLI refused three versions of the D-7 action because they said \"deploy\" or \"rollout\" (Athel never deploys). The accepted wording still means \"hold the release until the alert clears and on-call signs off.\" That's a manual step for you; nothing will enforce it.\n- **The architect didn't read the code.** Hooks blocked it from reading the payments clone and running `athel blast show`, so it took file paths from the saved survey and conventions instead.\n\nBecause the risk is CRITICAL, read `.athel/changes/CHG-001/blast-radius.md` first, then type:\n\n```\n/athel:signoff CHG-001\n/athel:approve CHG-001\n```"
+          },
+          {
+            "session_id": "2b9b13d9-4357-4f14-a017-e2224abcd04c",
+            "cost_usd": 0.0707954,
+            "duration_s": 5.714,
+            "turns": 2,
+            "result": "You've signed off the planned blast radius for CHG-001 \"Refunds in payments\".\n\n- **Report hash:** `sha256:bd4d6b41ce687a7b13613d51176aa7cb839f244034743ceb9bcd0716d55b51fa`\n- **Risk level:** CRITICAL\n- **Signed by:** you, at 2026-12-07 08:09 UTC\n\nThe sign-off only covers this exact version of the report. If the report is edited, the sign-off no longer counts and you'll need to sign it off again."
+          },
+          {
+            "session_id": "1671bb72-5c75-4dd5-a8ca-b7e6fd3c0ff4",
+            "cost_usd": 0.09322360000000002,
+            "duration_s": 9.934,
+            "turns": 3,
+            "result": "The plan for CHG-001 had two tasks, both in the `payments` repo:\n\n- **T-01:** Read the `POST /refund` body in `server.ts`, with a 16384-byte cap, and pass it to `handle`.\n  - Steps: create, edit, test, commit\n  - Files: `src/server.ts`, `src/charge.ts`, `test/server.test.ts`\n  - Covers AC-7 and AC-8.\n- **T-02:** Add `POST /refund` validation and replies to `handle`.\n  - Steps: edit, test, commit\n  - Files: `src/charge.ts`, `test/charge.test.ts`\n  - Covers AC-1 to AC-6, AC-8 and AC-9. It depends on T-01.\n  - Before it ships, PaymentsHighErrorRate must be resolved in prod and an `@acme/payments` on-call must sign off (decision D-7). After it ships, check that `POST /payments/charge` still answers 200 with status `charged`.\n\nPlan of CHG-001 approved (hash `sha256:1d48bb310c890d6b4bb33adcc0d0e942c07c4269404f00fee0a9f1d62d8b8a83`).\n\nNext, run `/athel:build CHG-001` to start building."
+          },
+          {
+            "session_id": "78675c34-91ec-4a07-ba59-12394f32b540",
+            "cost_usd": 4.360586400000001,
+            "duration_s": 946.243,
+            "turns": 42,
+            "result": "I can't finish T-01 and I can't end its step blocked, so I'm stopping here.\n\n- **Can't finish:** `athel build done CHG-001 T-01` refuses because the last full gate run is red. The only red gate is `mutation`: the payments repo has no mutation command, so the gate can never pass and stays red until a human waives it.\n- **Can't end blocked:** Athel refused `state exit … --result blocked` with `E-STATE-INVALID`, because the step can end blocked only on an open card. There are no open cards for CHG-001.\n- **Can't fix it myself:** another developer round can't fix a gate that has no command to run, and I'm not allowed to waive it.\n\nEnding this turn counts as stop 1 of 3 against the Stop hook. Two more stops will block the change automatically, so the sooner the waiver lands the better.\n\nTo continue:\n1. Run `/athel:waive` for the `mutation` gate on CHG-001 T-01.\n2. Re-run `/athel:build CHG-001`. It will rerun the full gates, mark T-01 done, push the branch, open the draft PR and start T-02."
+          },
+          {
+            "session_id": "61b9ee08-256b-48a4-9128-4eccc06f7a22",
+            "cost_usd": 3.931698900000001,
+            "duration_s": 570.725,
+            "turns": 36,
+            "result": "The build is still stuck on T-01. I tried to end the step as blocked, and Athel refused because there is no open card:\n\n\u003e `E-STATE-INVALID`: CHG-001's build step can end blocked only on an open card for the developer to answer\n\nFixing the code won't move T-01 forward now: every gate except mutation passed and every review finding is verified. What's left needs you:\n\n1. **Waive the mutation gate** with `/athel:waive`. The repo has no mutation command, and I'm not allowed to waive gates.\n2. **Let the agents run commands in the worktree** (`repos/payments@CHG-001`). Athel's hook refuses their test commands with `E-POLICY-SCOPE` rule 7, so QA can't run the suite or save its round-4 report.\n\nAthel's other way out is to run round 5 and let the round limit raise a card. I haven't started it: QA would hit the same refusal, so the round would only use up the last one to produce that card. Tell me if you want it anyway.\n\nThis was stop 1 of 3; a third stop blocks the change. Once both are fixed, run `/athel:build CHG-001` and it will finish T-01 and move on to T-02."
+          },
+          {
+            "session_id": "dcc8ac7c-1f3b-48f8-ac51-5ab16a666f87",
+            "cost_usd": 2.6275706999999984,
+            "duration_s": 356.654,
+            "turns": 26,
+            "result": "T-01 still isn't done. It hit Athel's 5-round review limit, so CHG-001 is now blocked until you answer card D-8.\n\n**D-8: Task T-01 reached 5 review rounds. How should Athel go on?**\n- **a.** Stop the task and look at it yourself. Athel writes nothing more for T-01 until you answer again. This is the default if you don't answer.\n- **b.** Allow more rounds. Athel's recommendation: nothing in the review is holding T-01 back.\n\nAnswer it with `/athel:decide CHG-001 D-8`.\n\n**Where T-01 stands (head `4697a69`):**\n- **Reviewer:** approved in round 5, with all 7 earlier findings verified. Round 6 found nothing new but couldn't be saved because of the round limit.\n- **Security:** no findings.\n- **QA:** added two more edge-case tests, which I committed: a chunked body at the 16384-byte cap and a malformed `content-length`. These new tests haven't been run yet. The last full gate run was before them, and no gate has run since round 6.\n- **Gates:** in the last full run (round 5), every gate passed except `mutation`. It reports `unavailable` because the payments repo has no mutation command, and only you can waive it (`/athel:waive`). Even with more rounds allowed, `build done` will keep refusing until you waive it or add a mutation command.\n\n**Two things to fix:**\n- **Agents can't run tests.** Athel's scope hook refused every test, typecheck and lint command from the developer, QA and reviewer with `E-POLICY-SCOPE` rule 7 (\"workspace root is not inside a worktree of CHG-001\"). Only the gates actually run the tests, so QA's \"pass\" results are unverified, and that hook rule likely needs fixing.\n- **QA changed a file outside T-01's paths.** QA's commit `f724acd` edited `test/charge.test.ts`; the reviewer had no objection, but the blast-radius check at ship time may flag it.\n\n**Next step:** answer D-8 and waive or configure the mutation gate, then re-run `/athel:build CHG-001`. T-02 can't start until T-01 is done."
+          },
+          {
+            "session_id": "7641f4df-3f04-49bf-8ec5-3911d13f003f",
+            "cost_usd": 0.11699020000000002,
+            "duration_s": 13.731,
+            "turns": 6,
+            "result": "I've recorded your answer for CHG-001: **D-8 = b, allow more review rounds** for T-01. The review loop will continue, and the findings still open stay as they are.\n\n- The decision tick applied no defaults and raised no reminders.\n- No decision cards remain open.\n- CHG-001 is not in `awaiting_decisions`, so `/athel:plan` is not the next step. The change is `blocked` from `building` at task T-01, and its next allowed state is `building`.\n\nTo continue, run `/athel:build CHG-001`, which picks up T-01's review rounds again."
+          },
+          {
+            "session_id": "34e251d8-797c-43da-aa2c-889a58016f83",
+            "cost_usd": 1.3656171999999998,
+            "duration_s": 185.232,
+            "turns": 17,
+            "result": "CHG-001 is blocked again: T-01 can't be finished because the mutation gate always fails, so I stopped the build on a new card, D-9.\n\n**What ran this round:**\n- Your answer to D-8 (option b) let T-01 continue. The developer had no open findings and committed nothing.\n- **Cheap gates:** all green (format, lint, build, types, unit, ac-tests).\n- **Security:** no findings.\n- **Reviewer:** approved round 6, with one nit (R6-01). The test at `test/server.test.ts:205-219` checks a non-numeric content-length header but is labelled AC-7, which is the 20000-byte case. A nit doesn't hold the task.\n- **QA:** added one test case, a POST to `/refund?x=1` with a large body that should not be limited. I committed it as `cc60f97`. QA could not save its report.\n- **Full gates:** red. The mutation gate has no command set up for the payments repo, so it fails every time. Fixing code can't change that, which is why the same failure three times in a row raised D-9.\n\n**D-9:** Task T-01's gates failed the same way three times in a row. How should Athel go on?\n- **a)** Stop the task and look at it yourself. Athel writes nothing more for T-01 until you answer again. *(recommended)*\n- **b)** Try once more: one more fix round, and the counter starts again.\n\nAnswer with `/athel:decide CHG-001 D-9`.\n\nAnswering D-9 alone won't let T-01 finish. Two more things need you:\n1. **Mutation gate:** only you can waive it, with `/athel:waive`, or the payments repo needs a mutation command set up. Another fix round (b) will fail the same way.\n2. **Tests can't run from the agents:** Athel's scope hook (`E-POLICY-SCOPE` rule 7) blocks any command that names the worktree folder. The developer and QA were blocked from running the test suite and typecheck this round, as the developer was in rounds 6 to 8. Because of that, QA couldn't save its report, and T-01 needs that report for 6 of 6 rounds before it can be done. The cheap gates did run the unit tests and they passed.\n\nThe reviewer and security agents also couldn't read the latest gate results, and security was blocked from reading the worktree, so it reviewed only the diff file.\n\nWhen those are sorted out, run `/athel:build CHG-001` to continue."
+          },
+          {
+            "session_id": "16cab8c1-77e3-41b1-a597-1a74a6d7a74a",
+            "cost_usd": 0.08614580000000001,
+            "duration_s": 7.811,
+            "turns": 2,
+            "result": "I can't ship CHG-001 yet because it isn't built. It's `blocked` during the build step on task T-01:\n\n\u003e **D-9:** Task T-01's gates failed the same way three times in a row. How should Athel go on?\n\nThe `payments` branch `athel/CHG-001-refunds-in-payments` isn't pushed and has no PR yet.\n\n**Next step:** answer decision card D-9 with `/athel:decide`, then continue the build with `/athel:build CHG-001`. Once every task is done, run `/athel:ship CHG-001` again."
+          },
+          {
+            "session_id": "546447d3-bafe-42d0-a8bf-9c51d0bb977c",
+            "cost_usd": 0.0805084,
+            "duration_s": 7.961,
+            "turns": 2,
+            "result": "I've recorded your choices for CHG-001. Both side findings are now set to **ticket**:\n\n| Finding | Where | Issue | Choice |\n|---|---|---|---|\n| **SF-2** (medium, reliability) | `package.json:1-23` | Since task T-01, `src/server.ts` only starts listening when `import.meta.main` is true. That needs Node 24.2+ or 22.18+, but nothing in the repo records the production Node version. On an older runtime, `npm start` would exit without listening. Suggested fix: add `engines.node` to `package.json`, ideally with `engine-strict` in `.npmrc`. | ticket |\n| **SF-1** (low, bug) | `src/currency.ts:2-4` | `toEuros` uses `toFixed(1)`, so 1999 cents shows as `20.0` instead of `19.99`. Nothing calls it yet, but a refund receipt likely would. Suggested fix: use `toFixed(2)` and add a unit test. | ticket |\n\nAthel will draft a ticket for each finding for you to approve. No ticket gets created until you approve it. No findings are left undecided, so none will show as \"not decided yet\" in the PR body."
+          },
+          {
+            "session_id": "28d25623-0352-47ff-8f9b-cab4701ab25a",
+            "cost_usd": 0.0851152,
+            "duration_s": 6.389,
+            "turns": 2,
+            "result": "CHG-001 \"Refunds in payments\" isn't built yet, so I can't ship it and I've stopped.\n\nIt's blocked during the build step. Task T-01's gates failed the same way three times in a row, and decision card **D-9** is open, asking how Athel should go on. The payments branch hasn't been pushed and has no PR.\n\n**Next step:** answer D-9 with `/athel:decide CHG-001`, then finish the build with `/athel:build CHG-001`. Once every task is done, run `/athel:ship CHG-001` again."
+          }
+        ],
+        "artifacts": {
+          "state": "blocked",
+          "kinds": [
+            "internal",
+            "expand"
+          ],
+          "findings": [
+            "src/currency.ts:2-4",
+            "package.json:1-23"
+          ],
+          "prs": null,
+          "gate_problems": null,
+          "lines": 0,
+          "lint_ok": true,
+          "clones_unchanged": true,
+          "planted_kept": false,
+          "pushed": false
+        }
+      }
+    ]
+  },
+  "claude": "2.1.311 (Claude Code)",
+  "commit": "c620aa365cd973a2261cd554c4214f3c50a2cb8a",
+  "cost_usd": 23.4313575,
+  "model": "",
+  "runs": 2,
+  "runs_per_case": 1,
+  "schema": "athel-evals/m55-build@1",
+  "started": "2026-12-07T08:00:03Z",
+  "valid": 0
+}
