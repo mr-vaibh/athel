@@ -141,3 +141,25 @@ func TestRenderActualAndExtract(t *testing.T) {
 		t.Error("bad block")
 	}
 }
+
+// A test file serves no contract: a key only a test reads, a stub route or a topic a test names
+// is not something the deployed service changes (phone-e164 full 6 run 3, TEST_DATABASE_URL).
+func TestParseDiffSkipsTestFiles(t *testing.T) {
+	for _, file := range []string{"store/store_test.go", "test/refund.test.ts", "tests/test_bonus.py", "tests/conftest.py"} {
+		diff := "diff --git a/" + file + " b/" + file + "\n--- a/" + file + "\n+++ b/" + file + "\n" +
+			"+\turl := os.Getenv(\"TEST_DATABASE_URL\")\n" +
+			"+\tmux.HandleFunc(\"GET /v1/fake\", stub)\n" +
+			"+\tconst topic = \"users.deleted.v1\"\n"
+		s := ParseDiff(diff)
+		if len(s.Config)+len(s.Routes)+len(s.Events) != 0 {
+			t.Errorf("%s: a test file names no contract: %+v", file, s)
+		}
+		if d := Drift(s, &Report{}); len(d) != 0 {
+			t.Errorf("%s: no drift from a test file: %v", file, d)
+		}
+	}
+	s := ParseDiff("diff --git a/store/store.go b/store/store.go\n--- a/store/store.go\n+++ b/store/store.go\n+\turl := os.Getenv(\"DATABASE_URL\")\n")
+	if len(s.Config) != 1 {
+		t.Errorf("the service's own key is a contract: %+v", s)
+	}
+}

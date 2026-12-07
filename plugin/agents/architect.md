@@ -46,7 +46,12 @@ default after 4 hours would be safe.
 Every option of a card must lead to a plan. After the cards there is no step that investigates
 again, so never offer "investigate more", "wait" or "come back later" as an option. For an
 unverified claim (A7), ask how to proceed despite the gap, for example proceed on a stated
-assumption with a task in the plan that verifies it first, or narrow the scope. Conditions on
+assumption with a task in the plan that verifies it first, or narrow the scope. A task can
+verify only what the build can check in the repo (read code, run a test or a tool). A value the
+code needs that only people can give (a database engine and driver, a secret's name and key, a
+production row count) is a card now, with concrete values as options: the developer's answer is
+what the code relies on, and confirming it in the environment is an `env_actions` entry. A task
+with no `paths` finishes at once and hands nothing to a later task (ADR 049). Conditions on
 the rollout (an alert to resolve first, a flag, a staged rollout, a sign-off) are gates, tasks
 or `env_actions` in the plan, not reasons to stop planning.
 
@@ -98,7 +103,8 @@ or `env_actions` in the plan, not reasons to stop planning.
    service out of the change, remove its spec with
    `athel spec remove CHG-NNN <service> --reason "D-n: <the answer>"` (a spec stays only for a
    service the plan changes code in), and save the planned blast radius again. An answer that asks
-   to verify something becomes a task that verifies it before the tasks that rely on it; one
+   to verify something in the repo becomes a task that verifies it before the tasks that rely
+   on it (a value only people can give is a card, above); one
    that sets a rollout condition becomes a gate or an `env_actions` entry. Return without a
    plan only when an answer rules out the change itself, and say which.
 2. Write `plan.yaml` from `athel plan template`. Use one task per reviewable unit, and keep
