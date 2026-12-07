@@ -373,7 +373,7 @@ func cmdGateRun(r *runCtx, args []string) (any, error) {
 		return nil, err
 	}
 	run := r.runGates(g, f, list, *stage, strings.TrimSpace(head))
-	if err := r.recordRun(g, f, run); err != nil {
+	if err := r.recordRun(g, f, run, list); err != nil {
 		return nil, err
 	}
 	return run, redError(g, run)
@@ -396,10 +396,16 @@ func (r *runCtx) runGates(g gateTask, f *gateFile, list []gates.Gate, stage, hea
 	return run
 }
 
-// recordRun stores a run, and raises a card when it is the third identical failure in a row.
-func (r *runCtx) recordRun(g gateTask, f *gateFile, run gateRun) error {
+// recordRun stores a run, and raises a card when only a waiver can get it past, or when it is the
+// third identical failure in a row.
+func (r *runCtx) recordRun(g gateTask, f *gateFile, run gateRun, list []gates.Gate) error {
 	f.Runs = append(f.Runs, run)
 	if err := r.saveGates(g, f); err != nil {
+		return err
+	}
+	if held := waiverOnly(run, list); len(held) > 0 {
+		until := r.env.Clock.Now().UTC().Add(7 * 24 * time.Hour).Format(time.DateOnly)
+		_, err := r.raiseOnce(g.c.ID, waiverCard(g.c.ID, g.task.ID, held, until))
 		return err
 	}
 	if identicalFailures(f.Runs) {

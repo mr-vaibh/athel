@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -254,4 +255,32 @@ func DecidePrompt(list map[string]any) string {
 		return ""
 	}
 	return "/athel:decide " + Change + " " + strings.Join(answers, " ")
+}
+
+// WaiveReason is the eval developer's reason for a waiver a card recommends.
+const WaiveReason = "the eval developer follows the card: no tool for this gate in the repo"
+
+var waiveCmd = regexp.MustCompile(`/athel:waive \S+ \S+ \S+ until=\S+`)
+
+// WaivePrompts are the /athel:waive prompts the developer types when an open card's recommended
+// option tells them to waive: answering a card never waives anything (FR-BUILD-014).
+func WaivePrompts(list map[string]any) []string {
+	ds, _ := list["decisions"].([]any)
+	var out []string
+	for _, x := range ds {
+		d, _ := x.(map[string]any)
+		rec, _ := d["recommendation"].(map[string]any)
+		opts, _ := d["options"].([]any)
+		for _, o := range opts {
+			opt, _ := o.(map[string]any)
+			if d["kind"] != "card" || opt["key"] != rec["option"] {
+				continue
+			}
+			c, _ := opt["consequence"].(string)
+			for _, cmd := range waiveCmd.FindAllString(c, -1) {
+				out = append(out, cmd+" '"+WaiveReason+"'")
+			}
+		}
+	}
+	return out
 }

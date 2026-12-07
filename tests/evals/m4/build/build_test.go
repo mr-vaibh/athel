@@ -304,3 +304,27 @@ func TestAllowedLines(t *testing.T) {
 		t.Errorf("a PR within the limit the developer raised: %v", g.Problems)
 	}
 }
+
+// TestWaivePrompts: a card whose recommended option is the developer's own waiver is followed as a
+// developer would, by typing each /athel:waive it names, with the developer's reason.
+func TestWaivePrompts(t *testing.T) {
+	card := func(id, rec, consequence string) map[string]any {
+		return map[string]any{"id": id, "kind": "card", "recommendation": map[string]any{"option": rec},
+			"options": []any{map[string]any{"key": "a", "consequence": consequence}, map[string]any{"key": "b", "consequence": "stop"}}}
+	}
+	list := map[string]any{"decisions": []any{
+		card("D-1", "a", "type /athel:waive CHG-001 T-01 mutation until=2026-12-14 '<your reason>' and /athel:waive CHG-001 T-01 performance until=2026-12-14 '<your reason>'; the next build goes on"),
+		card("D-2", "b", "type /athel:waive CHG-001 T-02 mutation until=2026-12-14 '<your reason>'"),
+		card("D-3", "a", "Athel stops"),
+	}}
+	want := []string{
+		"/athel:waive CHG-001 T-01 mutation until=2026-12-14 '" + WaiveReason + "'",
+		"/athel:waive CHG-001 T-01 performance until=2026-12-14 '" + WaiveReason + "'",
+	}
+	if got := WaivePrompts(list); !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if got := WaivePrompts(map[string]any{}); len(got) != 0 {
+		t.Errorf("no cards, no waivers: %q", got)
+	}
+}

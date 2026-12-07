@@ -2,10 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	aerr "github.com/mr-vaibh/athel/cli/internal/errors"
+	"github.com/mr-vaibh/athel/cli/internal/gates"
 	"github.com/mr-vaibh/athel/cli/internal/review"
 )
 
@@ -302,4 +304,35 @@ func TestStopHoldsTheTask(t *testing.T) {
 	}
 	h.mustOK("state", "transition", "CHG-001", "--to", "building", "--by", "athel", "--reason", "card answered")
 	h.reviewRound(t, again)
+}
+
+// TestWaiverCard: a run whose only red gates cannot run in the repo and are the developer's to
+// waive asks at once, naming the waiver command; no fix round can turn such a gate green (M5.5
+// trial: five review rounds and three identical failures on Node's mutation gate).
+func TestWaiverCard(t *testing.T) {
+	list := gates.Builtin().Defaults("", gates.Repo{})
+	run := func(results ...gateOutcome) gateRun { return gateRun{Stage: gates.Full, Results: results} }
+	unavailable := func(g string) gateOutcome { return gateOutcome{Gate: g, Status: "unavailable"} }
+	for _, tc := range []struct {
+		name string
+		run  gateRun
+		want []string
+	}{
+		{"mutation only", run(gateOutcome{Gate: "unit", Status: gates.Pass}, unavailable("mutation")), []string{"mutation"}},
+		{"two waivable", run(unavailable("mutation"), unavailable("performance")), []string{"mutation", "performance"}},
+		{"a failing gate too", run(unavailable("mutation"), gateOutcome{Gate: "coverage", Status: gates.Fail}), nil},
+		{"never waivable", run(unavailable("unit")), nil},
+		{"security owner", run(unavailable("security-scan")), nil},
+		{"green", run(gateOutcome{Gate: "unit", Status: gates.Pass}), nil},
+		{"cheap stage", gateRun{Stage: gates.Cheap, Results: []gateOutcome{unavailable("lint")}}, nil},
+	} {
+		if got := waiverOnly(tc.run, list); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: waiverOnly = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	d := waiverCard("CHG-001", "T-01", []string{"mutation"}, "2026-12-14")
+	if d.Recommendation.Option != "a" || !strings.Contains(d.Options[0].Consequence, "/athel:waive CHG-001 T-01 mutation until=2026-12-14 '") ||
+		!strings.Contains(d.Question, "mutation") || d.Blocks[0] != "T-01" {
+		t.Errorf("card: %+v", d)
+	}
 }
