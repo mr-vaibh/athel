@@ -24,7 +24,7 @@ import (
 
 // The runner takes each PRD through Athel as a developer would, one `claude -p` session per
 // prompt in the same sandbox, exactly as M4's: /athel:start, /athel:spec, /athel:decide with every
-// card's recommended option, /athel:plan, /athel:approve (after /athel:signoff at CRITICAL),
+// card's recommended option and the /athel:waive it recommends, /athel:plan, /athel:approve (after /athel:signoff at CRITICAL),
 // /athel:build until every task is done, /athel:ship and /athel:triage with every finding set to
 // ticket. The workspace has the shop's system check configured, as a company would. Paid model
 // calls: only with ATHEL_EVALS=1 and the owner's go-ahead.
@@ -91,7 +91,14 @@ func (r *runner) decide() error {
 		return err
 	}
 	if p := build.DecidePrompt(d); p != "" {
-		return r.prompt("decide", p)
+		if err := r.prompt("decide", p); err != nil {
+			return err
+		}
+	}
+	for _, w := range build.WaivePrompts(d) {
+		if err := r.prompt("waive", w); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -398,3 +398,49 @@ func identicalCard(task string) decisions.Draft {
 		Default:        "a", DefaultSafe: true, Blocks: []string{task},
 	}
 }
+
+// waiverOnly names the gates holding a full run when every one of them cannot run in the repo
+// and is the developer's to waive (doc 06): no fix round can turn such a gate green, so the build
+// asks at once instead of looping until the round and identical-failure limits. It is nil when any
+// red gate is something the developer agent can fix, or one only a plan change or the security
+// owner can unblock.
+func waiverOnly(run gateRun, list []gates.Gate) []string {
+	if run.Stage != gates.Full {
+		return nil
+	}
+	var held []string
+	for _, o := range run.Results {
+		switch {
+		case o.Status == gates.Pass || o.Status == gates.Skipped || o.Status == gates.Waived:
+			continue
+		case o.Status != "unavailable":
+			return nil
+		}
+		i := slices.IndexFunc(list, func(g gates.Gate) bool { return g.ID == o.Gate })
+		if i < 0 || list[i].Waivable != gates.Human {
+			return nil
+		}
+		held = append(held, o.Gate)
+	}
+	return held
+}
+
+// waiverCard asks the developer about gates only a waiver gets past. Answering it waives nothing:
+// a waiver is the developer's own /athel:waive (FR-BUILD-014), named here in full.
+func waiverCard(change, task string, held []string, until string) decisions.Draft {
+	var cmds []string
+	for _, g := range held {
+		cmds = append(cmds, "/athel:waive "+change+" "+task+" "+g+" until="+until+" '<your reason>'")
+	}
+	names := strings.Join(held, ", ")
+	return decisions.Draft{
+		Rule: "A6", Step: "build", Question: "Task " + task + " is green except " + names + ", which cannot run in this repo. How should Athel go on?",
+		Context: "Doc 06: a gate with no tool for the repo is unavailable and blocks unless a human waives it. No fix round can turn it green, so the build stops here instead of spending rounds.",
+		Options: []decisions.Option{
+			{Key: "a", Label: "Waive it yourself", Consequence: "type " + strings.Join(cmds, " and ") + "; the waiver is listed in the PR body, and the next /athel:build goes on"},
+			{Key: "b", Label: "Stop the task and change the plan", Consequence: "Athel writes nothing more for " + task + "; a plan change adds the tool to the repo first"},
+		},
+		Recommendation: decisions.Recommendation{Option: "a", Reason: "every gate that can run is green; " + names + " has no tool in this repo, so only a waiver or a new tool gets past it"},
+		Default:        "b", DefaultSafe: true, Blocks: []string{task},
+	}
+}

@@ -18,7 +18,7 @@ import (
 
 // The runner (M4-plan §4.10) takes each PRD through Athel as a developer would, one `claude -p`
 // session per prompt in the same sandbox: /athel:start, /athel:spec, the developer's
-// /athel:decide with every card's recommended option (whenever cards are open), /athel:plan
+// /athel:decide with every card's recommended option (whenever cards are open) and the /athel:waive it recommends, /athel:plan
 // (once more if it ended on a card), /athel:approve, /athel:build (again while tasks remain, up to buildSessions), /athel:ship and
 // /athel:triage with every finding set to ticket. It never answers anything else. Paid model
 // calls: only with ATHEL_EVALS=1 and the owner's go-ahead.
@@ -89,7 +89,14 @@ func (r *runner) decide() error {
 		return err
 	}
 	if p := DecidePrompt(d); p != "" {
-		return r.prompt("decide", p)
+		if err := r.prompt("decide", p); err != nil {
+			return err
+		}
+	}
+	for _, w := range WaivePrompts(d) {
+		if err := r.prompt("waive", w); err != nil {
+			return err
+		}
 	}
 	return nil
 }
