@@ -1,10 +1,9 @@
 # HANDOFF
 
-> **2026-11-30: M5 Multi-service is built (tasks 00–15 merged); its exit criterion EC-1 is not
-> yet met. Full eval 5 re-ran `users-v2-profile` and `phone-e164` × 3: 0 of 6 valid (one void on
-> the usage limit, one missed only the planted bug); the three Athel bugs behind the rest are
-> fixed in the PR from `docs/m5-rerun-5` (ADR 041). The M5 report §7 asks the owner: re-run the
-> two cases 2 × 3 (recommended), one run each first, or accept now.** See "M5 progress" at the end.
+> **2026-12-06: M5 Multi-service is built; EC-1 is being re-measured (full 6, owner's "a").
+> M5.5 (TypeScript and Python gates, owner: before any pilot) is built: tasks 2–14 merged or in
+> CI (#139–#150); the smoke eval (1 TypeScript + 1 Python run, about $10–15 each) is approved,
+> to start after full 6.** See "M5 progress" and "M5.5 progress" at the end.
 
 Last updated: 2026-11-20, session 5 (M4 built; first full evals run and missed; fixes in a new PR), on the owner's personal machine. Tools
 are installed system-wide with Homebrew (`docs/context/environment.md`).
@@ -241,3 +240,32 @@ free after it. Each eval run needs about 2.5 GB.
 Learned in full 4: this machine's Go 1.27.3 has GO-2026-6859 (`net/http`, fixed in 1.27.4).
 Upgrading Go is the owner's call (CLAUDE.md: ask before upgrading tools); Athel no longer
 charges it to changes.
+
+## M5.5 progress (2026-12-06)
+Plan `docs/plans/M5.5-plan.md` (approved, Python added by the owner). Work happens in git
+worktrees under `.worktrees/` (ignored): an eval copies `plugin/` from the main checkout before
+each run, so the main checkout stays on a clean branch while one runs.
+
+| Task | PR | Status |
+|---|---|---|
+| 1 plan | #138 | merged |
+| 2 Node in the classifier (ADR 042) | #139 | merged |
+| 3 language table (ADR 043) | #140 | merged |
+| 4 JUnit, Jest JSON, lcov readers | #142 | merged |
+| 5 skipped before unavailable; secrets without SAST | #143 | merged |
+| 6 install step (ADR 045) | #144 | merged |
+| 7 TypeScript gates (ADR 046) | #145 | merged |
+| 8 TypeScript security, audits per language (ADR 047) | #146 | merged |
+| 9 Python in the classifier (ADR 044) | #141 | merged |
+| 10–11 Python gates and security (ADR 048) | #147 (into #146) | merged |
+| 12 real TS/Python fixture services; real-tools scenario | #148 | merged |
+| 13 agents and the survey know each language's tools | #149 | merged |
+| 14 M5.5 eval cases (M4 harness, `ATHEL_EVALS_SET=m55`) | #150 | in CI |
+| 14 smoke run, 2 × 1 | — | approved by the owner, after full 6 |
+| 15 report | — | after the smoke run |
+
+Next: merge #150 when green; when full 6 ends, report it (M5 report §7), then run the M5.5
+smoke: `ATHEL_EVALS=1 ATHEL_EVALS_SET=m55 ATHEL_EVALS_KEEP=<scratchpad>/m55smoke
+ATHEL_EVALS_RUNS=1 go test -count=1 -run '^TestEvals$' -v -timeout 0 ./tests/evals/m4/build/`.
+Backlog from M5.5: more languages (Java/Kotlin, Ruby, C#, Rust, PHP), Semgrep, Node mutation,
+flaky re-runs for Node and Python.
